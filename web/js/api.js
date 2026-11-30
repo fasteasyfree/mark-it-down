@@ -35,6 +35,12 @@ const Api = {
       method: 'PUT', json: true, body: JSON.stringify(payload),
     });
   },
+  // Metadata-only edits (title/status/tags) — no version snapshot, no comment required
+  updateMeta(id, payload) {
+    return this.request(`/api/documents/${id}`, {
+      method: 'PATCH', json: true, body: JSON.stringify(payload),
+    });
+  },
   deleteDocument(id) {
     return this.request(`/api/documents/${id}`, { method: 'DELETE', json: true });
   },

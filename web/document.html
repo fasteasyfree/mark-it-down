@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mark It Down — Document</title>
+  <link rel="stylesheet" href="/vendor/font-awesome/css/all.min.css">
+  <link rel="stylesheet" href="/vendor/easymde/easymde.min.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <script src="/vendor/easymde/easymde.min.js"></script>
+</head>
+<body class="page-doc">
+  <header class="app-header">
+    <a class="brand" href="/"><span class="brand-mark"></span> Mark It Down</a>
+    <nav class="header-nav">
+      <a class="btn btn-ghost" href="/">← All documents</a>
+    </nav>
+  </header>
+
+  <main class="doc-main">
+    <div id="doc-banner" class="global-banner" hidden></div>
+
+    <!-- Creation mode -->
+    <section id="creation-view" class="creation-view" hidden>
+      <div class="creation-card">
+        <h2>New document</h2>
+        <p class="muted-sm">Create the document first — once it exists you can check it out and start editing.</p>
+        <form id="new-doc-form" novalidate>
+          <label class="field">
+            <span class="field-label">Title</span>
+            <input id="new-title" name="title" type="text" required maxlength="200" placeholder="My first document">
+          </label>
+          <label class="field">
+            <span class="field-label">ID <small>(slug)</small></span>
+            <input id="new-id" name="id" type="text" required maxlength="80" placeholder="auto-derived from title">
+          </label>
+          <label class="field">
+            <span class="field-label">Status</span>
+            <select id="new-status" name="status">
+              <option value="draft">Draft</option>
+              <option value="published">Published</option>
+            </select>
+          </label>
+          <button type="submit" class="btn btn-primary">Create document</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Editing / viewing mode -->
+    <div id="viewer-view" hidden>
+      <div class="doc-grid">
+        <div class="doc-main-col">
+          <div class="doc-head">
+            <span class="crumb"><a href="/">Documents</a> <span class="crumb-sep">/</span> <span id="doc-crumb-id" class="crumb-id"></span></span>
+            <div class="doc-head-row">
+              <input id="doc-title-input" class="doc-title-input" type="text" placeholder="Document title" maxlength="200">
+              <span class="doc-head-badges">
+                <span id="status-chip" class="chip chip-status"></span>
+                <span id="lock-chip" class="chip" hidden></span>
+              </span>
+            </div>
+          </div>
+
+          <div id="lock-banner" class="lock-banner" hidden></div>
+
+          <div class="editor-frame">
+            <div id="image-prompt" class="image-prompt" hidden>
+              <div class="image-prompt-head">
+                <span class="image-prompt-title">Describe this image</span>
+                <button id="image-prompt-cancel" type="button" class="btn-link" aria-label="Cancel">Cancel</button>
+              </div>
+              <p class="image-prompt-hint">The description is required — it becomes the image alt text.</p>
+              <form id="image-prompt-form" class="image-prompt-form">
+                <input id="image-description" type="text" maxlength="200" required placeholder="What does this image show?" autocomplete="off">
+                <button type="submit" class="btn btn-primary btn-sm">Upload</button>
+              </form>
+            </div>
+            <textarea id="editor-textarea" aria-label="Document body"></textarea>
+          </div>
+
+          <div class="scratch-row">
+            <span id="scratch-state" class="scratch-state"></span>
+            <span class="scratch-hint">Scratch is saved while checked out — commit to publish a version.</span>
+          </div>
+
+          <form id="commit-form" class="commit-bar" novalidate>
+            <textarea id="commit-comment" rows="2" maxlength="500" placeholder="Describe this change (required)…"></textarea>
+            <button id="btn-commit" type="submit" class="btn btn-primary" disabled>Commit</button>
+          </form>
+        </div>
+
+        <aside class="doc-side" aria-label="Document management">
+          <div class="side-card">
+            <h3 class="side-title">Checkout</h3>
+            <span id="lock-state" class="lock-state" role="status"></span>
+            <div class="lock-actions">
+              <button id="btn-lock" class="btn btn-outline">Acquire checkout</button>
+              <button id="btn-unlock" class="btn btn-outline" hidden>Release checkout</button>
+            </div>
+            <p class="muted-sm">Editing, scratch-save, commits, tags, history restores and delete all require a checkout.</p>
+          </div>
+
+          <div class="side-card">
+            <h3 class="side-title">Status</h3>
+            <select id="status-select" class="field-select" aria-label="Document status">
+              <option value="draft">Draft</option>
+              <option value="published">Published</option>
+            </select>
+          </div>
+
+          <div class="side-card">
+            <h3 class="side-title">Tags</h3>
+            <div id="tag-chips" class="tag-chips"></div>
+            <div class="tag-add">
+              <input id="tag-input" type="search" placeholder="Add tag + Enter" maxlength="40" aria-label="Add tag" autocomplete="off">
+              <button id="tag-add-btn" type="button" class="btn btn-outline btn-sm">Add</button>
+            </div>
+          </div>
+
+          <div class="side-card">
+            <h3 class="side-title">Details</h3>
+            <dl class="meta-dl">
+              <div><dt>ID</dt><dd id="meta-id"></dd></div>
+              <div><dt>Created</dt><dd id="meta-created"></dd></div>
+              <div><dt>Updated</dt><dd id="meta-updated"></dd></div>
+              <div><dt>By</dt><dd id="meta-by"></dd></div>
+            </dl>
+          </div>
+
+          <div class="side-card">
+            <h3 class="side-title">Version history</h3>
+            <ul id="history-list" class="history-list"></ul>
+          </div>
+
+          <div class="side-card side-danger">
+            <button id="btn-delete" class="btn btn-danger">Delete document</button>
+            <button id="btn-delete-confirm" class="btn btn-danger btn-confirm" hidden>Confirm delete</button>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </main>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/editor/editor.js"></script>
+  <script src="/js/document.js"></script>
+</body>
+</html>

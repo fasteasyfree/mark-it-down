@@ -4,8 +4,9 @@ A reliable, human-inspectable markdown document store in the filesystem,
 with a word-processing-style editor, version history, tags, and multi-user
 safe locking.
 
-See `technical-spec.md` for the full specification, `development-plan.md` for the
-original build plan, and `development-plan-v2.md` for the EasyMDE WYSIWYG plan.
+See `../notes/technical-spec.md` for the full specification,
+`../notes/development-plan.md` for the original build plan, and
+`../notes/development-plan-v2.md` for the EasyMDE WYSIWYG plan.
 
 ## Build
 
@@ -21,13 +22,21 @@ go build -o markitdown ./cmd/server
 
 ## Deploy (test build)
 
-`deploy/` holds the isolated test build: its own binary, config, library
-folder, database, and a synced `web/` copy. Built/synced via `deploy/sync-web.sh`
-(or manually: sync `web/` → `deploy/web/`, `go build -o deploy/markitdown ./cmd/server`).
+`../deploy/` — a sibling folder of this repository — holds the isolated test
+build: its own binary (`markitdown`), config (`conf/config.json`), library
+folder, database, and a synced `web/` copy. Nothing EasyMDE- or web-related is
+edited directly in `deploy/`; `web/` is always the source of truth.
+
+Sync + rebuild from the main repository root:
+
+```sh
+./scripts/sync-deploy.sh
+```
+
 Run it from the `deploy/` directory:
 
 ```sh
-cd deploy && ./markitdown -config conf/config.json
+cd ../deploy && ./markitdown -config conf/config.json
 ```
 
 ## Status
@@ -36,14 +45,19 @@ cd deploy && ./markitdown -config conf/config.json
   multipart image upload, metadata search, multi-user locking, TTL sweep,
   temp-file scratch lifecycle (`PUT/DELETE /api/documents/{id}/temp`,
   `GET .../temp/download`), frontend shell serving, per-route auth modes.
-- Frontend (`web/`, no build step): EasyMDE 2.21.0 (vendored, no CDN) with a
-  toolbar (bold/italic/strike/headings, lists, quote, code, links, upload-image,
-  table, hr, preview, side-by-side, fullscreen), inline image-upload flow with
-  a required description (no browser popups anywhere), sanitized read-only
-  preview (DOMPurify-style whitelist, scripts/forms/iframes/event handlers
-  stripped), document list + detail view, commit flow with required comment,
-  version history panel, lock acquire/release, two-step inline delete, and
-  backend scratch-file sync (1.5s debounce) that never leaks into history.
+- Frontend (`web/`, no build step): two page-types —
+  - **Homepage** (`index.html`): document selection with debounced
+    filter/search (q/status/tag) — click through to the document page.
+  - **Document page** (`document.html`): EasyMDE 2.21.0 (vendored, no CDN)
+    with a full toolbar, inline image-upload flow with a required description
+    (no browser popups anywhere), sanitized preview, document creation (new
+    mode), checkout-gated editing (scratch sync, commit with required comment,
+    tags, status, history restore, delete), and a management sidebar
+    (Checkout/Status/Tags/Details/History/Delete). Editing is only possible
+    after a manual checkout; the rest is read-only.
+  - Backend scratch-file sync (1.5s debounce) never leaks into history; a
+    dedicated `PATCH` endpoint (`/api/documents/{id}`) handles metadata-only
+    edits (title/status/tags) without writing version snapshots.
 - Tests: `go test ./...` (unit + API integration, temp lifecycle covered).
 
 ## Current caveats

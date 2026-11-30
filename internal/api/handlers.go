@@ -125,6 +125,8 @@ func (h *Handlers) handleDocuments(w http.ResponseWriter, r *http.Request, parts
 			h.getDocument(w, r, id)
 		case http.MethodPut:
 			h.updateDocument(w, r, id)
+		case http.MethodPatch:
+			h.updateMeta(w, r, id)
 		case http.MethodDelete:
 			h.deleteDocument(w, r, id)
 		default:
@@ -278,6 +280,7 @@ func (h *Handlers) filteredDocuments(q url.Values) []map[string]any {
 			"title":     meta.Title,
 			"tags":      meta.Tags,
 			"status":    meta.Status,
+			"createdAt": meta.CreatedAt,
 			"updatedAt": meta.UpdatedAt,
 			"updatedBy": meta.UpdatedBy,
 		})
@@ -417,6 +420,63 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "version": ts})
+}
+
+// updateMeta handles PATCH /api/documents/{id} — metadata-only edits
+// (title/status/tags). Does NOT write a version snapshot; content commits
+// go through PUT. Requires no comment.
+func (h *Handlers) updateMeta(w http.ResponseWriter, r *http.Request, id string) {
+	var body struct {
+		Title  string   `json:"title"`
+		Status string   `json:"status"`
+		Tags   []string `json:"tags"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(body.Title) == "" && strings.TrimSpace(body.Status) == "" && body.Tags == nil {
+		writeError(w, http.StatusBadRequest, "title, status, or tags required")
+		return
+	}
+	id, err := library.DocumentID(id)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	folder, err := library.ResolveExisting(h.Library.Root, id)
+	if err != nil {
+		writeError(w, statusFor(err), err.Error())
+		return
+	}
+	meta, _ := h.metaFor(id)
+	if meta == nil {
+		meta = metadata.New(id, "", "api")
+	}
+	if strings.TrimSpace(body.Title) != "" {
+		meta.Title = strings.TrimSpace(body.Title)
+	}
+	if strings.TrimSpace(body.Status) != "" {
+		meta.Status = strings.TrimSpace(body.Status)
+	}
+	if body.Tags != nil {
+		meta.Tags = body.Tags
+	}
+	meta.ApplyUpdated("api")
+	if err := meta.Validate(h.Meta.PreApprovedTags, h.Meta.TagsPolicy); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := meta.Save(folder); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":     id,
+		"title":  meta.Title,
+		"status": meta.Status,
+		"tags":   meta.Tags,
+	})
 }
 
 func (h *Handlers) deleteDocument(w http.ResponseWriter, r *http.Request, id string) {

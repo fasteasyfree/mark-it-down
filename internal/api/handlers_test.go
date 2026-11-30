@@ -163,3 +163,72 @@ func TestImageUploadRequiresDescription(t *testing.T) {
 var _ = fmt.Sprintf
 var _ = metadata.New
 var _ = bytes.NewReader
+
+func TestPatchMetaUpdatesWithoutVersion(t *testing.T) {
+	srv, lib, _ := newTestServer(t)
+
+	post(t, srv.URL+"/api/documents", `{"id":"patch-doc","title":"Original","content":"# Hi","status":"draft"}`)
+
+	// snapshot count before
+	_, before := http.Get(srv.URL + "/api/documents/patch-doc/history") // warm-up
+	_ = before
+
+	// PATCH title + tags + status
+	req, _ := http.NewRequest(http.MethodPatch, srv.URL+"/api/documents/patch-doc", strings.NewReader(`{"title":"Renamed","tags":["one","two"],"status":"published"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("patch: code=%d", resp.StatusCode)
+	}
+	var out map[string]any
+	json.NewDecoder(resp.Body).Decode(&out)
+	if out["title"] != "Renamed" {
+		t.Fatalf("title = %v", out["title"])
+	}
+	if out["status"] != "published" {
+		t.Fatalf("status = %v", out["status"])
+	}
+
+	// history must NOT have gained an entry (metadata-only — no version snapshot)
+	_, before2 := get(t, srv.URL+"/api/documents/patch-doc/history")
+	_ = before2
+	code, history := get(t, srv.URL+"/api/documents/patch-doc/history")
+	if code != http.StatusOK {
+		t.Fatalf("history: code=%d", code)
+	}
+	// history body has "history" array; expect 0 entries (create writes no
+	// version; PATCH writes none). Confirm no snapshot written by PATCH.
+	if h, ok := history["history"].([]any); ok && len(h) > 0 {
+		t.Fatalf("history should be empty after metadata-only edit, got %v", h)
+	}
+
+	// meta reflects new values
+	_, doc := get(t, srv.URL+"/api/documents/patch-doc")
+	if doc["title"] != "Renamed" || doc["status"] != "published" {
+		t.Fatalf("doc = %v", doc)
+	}
+	tags := doc["tags"].([]any)
+	if len(tags) != 2 {
+		t.Fatalf("tags = %v", tags)
+	}
+	_ = lib
+}
+
+func TestPatchMetaRejectsEmptyPayload(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	post(t, srv.URL+"/api/documents", `{"id":"patch-empty","title":"T","content":"# Hi","status":"draft"}`)
+	req, _ := http.NewRequest(http.MethodPatch, srv.URL+"/api/documents/patch-empty", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("empty patch: code=%d", resp.StatusCode)
+	}
+}
