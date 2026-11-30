@@ -1,0 +1,134 @@
+package metadata
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestNewValid(t *testing.T) {
+	m := New("slug", "Title", "domain\\user")
+	if err := m.Validate(nil, "open"); err != nil {
+		t.Fatal(err)
+	}
+	if m.Title != "Title" || m.Slug != "slug" || m.Status != "draft" {
+		t.Fatalf("bad meta: %+v", m)
+	}
+	if m.CreatedAt.IsZero() || m.UpdatedAt.IsZero() {
+		t.Fatal("timestamps not set")
+	}
+}
+
+func TestValidateMissingTitle(t *testing.T) {
+	m := New("slug", "", "u")
+	if err := m.Validate(nil, "open"); err == nil {
+		t.Fatal("expected error for empty title")
+	}
+}
+
+func TestValidateBadStatus(t *testing.T) {
+	m := New("slug", "T", "u")
+	m.Status = "bogus"
+	if err := m.Validate(nil, "open"); err == nil {
+		t.Fatal("expected error for bad status")
+	}
+}
+
+func TestTagsPreApprovedPolicy(t *testing.T) {
+	m := New("slug", "T", "u")
+	m.Tags = []string{"onboarding", "random-tag"}
+	if err := m.Validate([]string{"onboarding"}, "pre-approved"); err == nil {
+		t.Fatal("expected error for unapproved tag")
+	}
+	m.Tags = []string{"onboarding"}
+	if err := m.Validate([]string{"onboarding"}, "pre-approved"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTagsOpenPolicy(t *testing.T) {
+	m := New("slug", "T", "u")
+	m.Tags = []string{"anything", "goes"}
+	if err := m.Validate(nil, "open"); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Tags) != 2 {
+		t.Fatalf("tags not normalized: %v", m.Tags)
+	}
+}
+
+func TestTagsNormalized(t *testing.T) {
+	m := New("slug", "T", "u")
+	m.Tags = []string{"  Foo  ", "foo", "BAR", ""}
+	if err := m.Validate(nil, "open"); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Tags) != 2 || m.Tags[0] != "bar" || m.Tags[1] != "foo" {
+		t.Fatalf("tags normalization failed: %v", m.Tags)
+	}
+}
+
+func TestSaveLoadRoundTrip(t *testing.T) {
+	folder := t.TempDir()
+	m := New("slug", "Title", "u")
+	m.Tags = []string{"a", "b"}
+	if err := m.Validate(nil, "open"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Save(folder); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(folder, nil, "open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Slug != "slug" || loaded.Title != "Title" {
+		t.Fatalf("round trip failed: %+v", loaded)
+	}
+	if len(loaded.Tags) != 2 {
+		t.Fatalf("tags: %v", loaded.Tags)
+	}
+}
+
+func TestLoadMissing(t *testing.T) {
+	if _, err := Load(t.TempDir(), nil, "open"); err == nil {
+		t.Fatal("expected error for missing meta.json")
+	}
+}
+
+func TestLoadMalformedJSON(t *testing.T) {
+	folder := t.TempDir()
+	os.WriteFile(filepath.Join(folder, "meta.json"), []byte("{bad"), 0o644)
+	if _, err := Load(folder, nil, "open"); err == nil {
+		t.Fatal("expected error for malformed JSON")
+	}
+}
+
+func TestLockedStateValidation(t *testing.T) {
+	m := New("slug", "T", "u")
+	now := time.Now().UTC()
+	m.LockedBy = "domain\\user"
+	m.LockedAt = &now
+	if err := m.Validate(nil, "open"); err == nil {
+		t.Fatal("expected error: locked without expiry")
+	}
+	exp := now.Add(30 * time.Minute)
+	m.LockExpiresAt = &exp
+	if err := m.Validate(nil, "open"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestApplyUpdated(t *testing.T) {
+	m := New("slug", "T", "u")
+	before := m.UpdatedAt
+	time.Sleep(time.Millisecond)
+	m.ApplyUpdated("new-user")
+	if m.UpdatedBy != "new-user" {
+		t.Fatalf("updatedBy = %q", m.UpdatedBy)
+	}
+	if !m.UpdatedAt.After(before) {
+		t.Fatal("updatedAt not refreshed")
+	}
+}

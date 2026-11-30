@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mark It Down</title>
+  <link rel="stylesheet" href="/vendor/font-awesome/css/all.min.css">
+  <link rel="stylesheet" href="/vendor/easymde/easymde.min.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <script src="/vendor/easymde/easymde.min.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <h1><span class="brand-mark"></span> Mark It Down</h1>
+    <div id="global-banner" class="global-banner" hidden></div>
+  </header>
+
+  <main class="app-main">
+    <!-- Sidebar: document list + new-document form -->
+    <aside class="sidebar" aria-label="Documents">
+      <div class="panel">
+        <h2 class="panel-title">New document</h2>
+        <form id="new-doc-form" class="new-doc-form" novalidate>
+          <label class="field">
+            <span class="field-label">Title</span>
+            <input id="new-title" name="title" type="text" required maxlength="200" placeholder="My first document">
+          </label>
+          <label class="field">
+            <span class="field-label">ID <small>(slug)</small></span>
+            <input id="new-id" name="id" type="text" required maxlength="80" placeholder="auto-derived from title">
+          </label>
+          <label class="field">
+            <span class="field-label">Status</span>
+            <select id="new-status" name="status">
+              <option value="draft">Draft</option>
+              <option value="published">Published</option>
+            </select>
+          </label>
+          <button type="submit" class="btn btn-primary">Create document</button>
+        </form>
+      </div>
+
+      <div class="panel doc-panel">
+        <h2 class="panel-title">Documents <span id="doc-count" class="count"></span></h2>
+        <div class="doc-filters" role="search" aria-label="Filter documents">
+          <input id="filter-q" type="search" placeholder="Search title, body, images…" autocomplete="off" aria-label="Search documents">
+          <div class="filter-row">
+            <select id="filter-status" aria-label="Filter by status">
+              <option value="">Any status</option>
+              <option value="draft">Draft</option>
+              <option value="published">Published</option>
+            </select>
+            <input id="filter-tag" type="search" placeholder="Tag…" autocomplete="off" aria-label="Filter by tag">
+          </div>
+        </div>
+        <ul id="doc-list" class="doc-list"></ul>
+      </div>
+    </aside>
+
+    <!-- Editor area -->
+    <section class="editor-area" aria-label="Editor">
+      <div id="editor-empty" class="editor-empty">
+        <p>Select a document from the list, or create a new one.</p>
+      </div>
+
+      <div id="editor-view" hidden>
+        <div class="editor-header">
+          <input id="doc-title-input" class="doc-title" type="text" placeholder="Document title">
+          <div class="lock-controls">
+            <span id="lock-state" class="lock-state" role="status"></span>
+            <button id="btn-lock" class="btn btn-outline">Acquire lock</button>
+            <button id="btn-unlock" class="btn btn-outline" hidden>Release lock</button>
+          </div>
+        </div>
+
+        <div id="lock-banner" class="lock-banner" hidden></div>
+
+        <!-- Image-description prompt (appears on image upload) -->
+        <div id="image-prompt" class="image-prompt" hidden>
+          <p class="image-prompt-title"><i class="fa-solid fa-image"></i> Describe the image</p>
+          <p class="image-prompt-help">Required — describes what the image represents.</p>
+          <form id="image-prompt-form" class="image-prompt-form" novalidate>
+            <input id="image-description" type="text" maxlength="300" placeholder="What does this image show?" required>
+            <button type="submit" class="btn btn-primary">Upload image</button>
+            <button type="button" id="image-prompt-cancel" class="btn">Cancel</button>
+          </form>
+        </div>
+
+        <textarea id="editor-textarea" class="editor-textarea" placeholder="Write your document…"></textarea>
+
+        <div class="editor-footer">
+          <span id="scratch-state" class="scratch-state"></span>
+          <input id="commit-comment" class="commit-comment" type="text" maxlength="300" placeholder="Change comment (required to commit)">
+          <button id="btn-commit" class="btn btn-primary" disabled>Commit</button>
+          <button id="btn-history" class="btn">History</button>
+          <button id="btn-delete" class="btn btn-danger">Delete</button>
+        </div>
+        <button id="btn-delete-confirm" class="btn btn-danger btn-confirm" hidden>Confirm delete — this cannot be undone</button>
+
+        <!-- History panel (inline, collapsible) -->
+        <div id="history-panel" class="history-panel" hidden>
+          <div class="history-header">
+            <h3>Version history</h3>
+            <button id="btn-history-close" class="btn btn-sm">Close</button>
+          </div>
+          <ul id="history-list" class="history-list"></ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/editor/editor.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

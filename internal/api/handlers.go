@@ -1,0 +1,603 @@
+// handlers.go implements the JSON API endpoints (spec §8).
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/mark-it-down/mark-it-down/internal/images"
+	"github.com/mark-it-down/mark-it-down/internal/library"
+	"github.com/mark-it-down/mark-it-down/internal/locks"
+	"github.com/mark-it-down/mark-it-down/internal/metadata"
+	"github.com/mark-it-down/mark-it-down/internal/search"
+	"github.com/mark-it-down/mark-it-down/internal/versioning"
+	"net/url"
+)
+
+func lockManager(h *Handlers) *locks.Manager {
+	if h.Deps.LockMgr != nil {
+		return h.Deps.LockMgr
+	}
+	return locks.New(30*time.Minute, 5*time.Minute)
+}
+
+func actorFromRequest(r *http.Request) string {
+	// In skeleton phases there is no auth middleware; real auth injects the
+	// claim into the context.
+	if r == nil {
+		return "api"
+	}
+	if v := r.Context().Value(authClaimKey{}); v != nil {
+		if c, ok := v.(struct{ Username string }); ok && c.Username != "" {
+			return c.Username
+		}
+	}
+	return "api"
+}
+
+// authClaimKey is the context key used by the auth middleware to inject the
+// current actor. Kept private to this package.
+type authClaimKey struct{}
+
+func fmtSprintf(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
+}
+
+// Deps are the services handlers depend on (injected by cmd/server).
+type Deps struct {
+	Library *library.Library
+	// Meta is used for meta.json persistence (injected to keep handlers small).
+	// Callers wire it; nil for skeleton phases.
+	Meta *MetaService
+	// LockMgr is the lock manager (injected by cmd/server).
+	LockMgr *locks.Manager
+}
+
+// MetaService wraps metadata load/save for a document (injected).
+type MetaService struct {
+	PreApprovedTags []string
+	TagsPolicy      string // "open" | "pre-approved"
+}
+
+// Handlers serves /api/* routes.
+type Handlers struct {
+	Deps
+}
+
+// NewHandlers builds a handler set.
+func NewHandlers(d Deps) *Handlers { return &Handlers{Deps: d} }
+
+// Handle is the router for all /api/* routes.
+func (h *Handlers) Handle(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/api")
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+
+	// GET /api/health
+	if path == "/health" && r.Method == http.MethodGet {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
+
+	// /api/documents
+	if parts[0] == "documents" {
+		h.handleDocuments(w, r, parts)
+		return
+	}
+
+	// /api/search
+	if parts[0] == "search" {
+		h.handleSearch(w, r)
+		return
+	}
+
+	// /api/admin/...
+	if parts[0] == "admin" {
+		h.handleAdmin(w, r, parts)
+		return
+	}
+
+	writeError(w, http.StatusNotFound, "unknown endpoint")
+}
+
+func (h *Handlers) handleDocuments(w http.ResponseWriter, r *http.Request, parts []string) {
+	// /api/documents
+	if len(parts) == 1 {
+		switch r.Method {
+		case http.MethodGet:
+			h.listDocuments(w, r)
+		case http.MethodPost:
+			h.createDocument(w, r)
+		default:
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		}
+		return
+	}
+	// /api/documents/{id}
+	id := parts[1]
+	if len(parts) == 2 {
+		switch r.Method {
+		case http.MethodGet:
+			h.getDocument(w, r, id)
+		case http.MethodPut:
+			h.updateDocument(w, r, id)
+		case http.MethodDelete:
+			h.deleteDocument(w, r, id)
+		default:
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		}
+		return
+	}
+	// /api/documents/{id}/history/...
+	if parts[2] == "history" {
+		if len(parts) == 3 && r.Method == http.MethodGet {
+			h.listHistory(w, r, id)
+			return
+		}
+		if len(parts) >= 4 && r.Method == http.MethodGet {
+			h.getVersion(w, r, id, parts[3])
+			return
+		}
+		if len(parts) >= 4 && r.Method == http.MethodPost && len(parts) == 5 && parts[4] == "restore" {
+			h.restoreVersion(w, r, id, parts[3])
+			return
+		}
+		writeError(w, http.StatusNotFound, "unknown history endpoint")
+		return
+	}
+	// /api/documents/{id}/lock
+	if parts[2] == "lock" {
+		h.handleLock(w, r, id, parts)
+		return
+	}
+	// /api/documents/{id}/temp
+	if parts[2] == "temp" {
+		h.handleTemp(w, r, id, parts)
+		return
+	}
+	// /api/documents/{id}/temp/download
+	if len(parts) >= 3 && parts[2] == "temp" && r.Method == http.MethodGet {
+		h.handleTemp(w, r, id, parts)
+		return
+	}
+	// /api/documents/{id}/images/...
+	if parts[2] == "images" {
+		h.handleImages(w, r, id, parts)
+		return
+	}
+	writeError(w, http.StatusNotFound, "unknown endpoint")
+}
+
+// searchableDocs loads every document into a search.Doc (body, first paragraph,
+// image descriptions) for text/filter search. Best-effort: unreadable docs are
+// skipped rather than aborting the query.
+func (h *Handlers) searchableDocs() []search.Doc {
+	ids, err := h.Library.List()
+	if err != nil {
+		return nil
+	}
+	docs := make([]search.Doc, 0, len(ids))
+	for _, id := range ids {
+		meta, err := h.metaFor(id)
+		if err != nil {
+			continue
+		}
+		body, _ := h.Library.Read(id)
+		descs := []string{}
+		if imgDir, err := h.Library.ImagesDir(id); err == nil {
+			entries, _ := os.ReadDir(imgDir)
+			for _, e := range entries {
+				if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+					continue
+				}
+				imageID := strings.TrimSuffix(e.Name(), ".json")
+				sc, err := images.ReadSidecar(imgDir, imageID)
+				if err != nil || sc == nil {
+					continue
+				}
+				if d := strings.TrimSpace(sc.Description); d != "" {
+					descs = append(descs, d)
+				}
+			}
+		}
+		docs = append(docs, search.Doc{
+			ID:         id,
+			Title:      meta.Title,
+			Status:     meta.Status,
+			Authors:    []string{meta.CreatedBy, meta.UpdatedBy},
+			Tags:       meta.Tags,
+			CreatedAt:  meta.CreatedAt.Format(time.RFC3339),
+			UpdatedAt:  meta.UpdatedAt.Format(time.RFC3339),
+			Body:       body,
+			FirstPara:  firstParagraph(body),
+			ImageDescs: descs,
+		})
+	}
+	return docs
+}
+
+func firstParagraph(body string) string {
+	for _, line := range strings.Split(body, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		// skip markdown headings — treat the first prose line as the paragraph
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		// skip image-only lines
+		if strings.HasPrefix(trimmed, "![") {
+			continue
+		}
+		return trimmed
+	}
+	return ""
+}
+
+// filteredDocuments applies the metadata filters + token text search and
+// returns the documents in API shape. Shared by listDocuments and handleSearch.
+func (h *Handlers) filteredDocuments(q url.Values) []map[string]any {
+	src := h.searchableDocs()
+	filters := search.Filters{
+		Tag:    q.Get("tag"),
+		Status: q.Get("status"),
+		Author: q.Get("author"),
+		After:  q.Get("from"),
+		Before: q.Get("to"),
+	}
+	if filters.After != "" {
+		filters.After += "T00:00:00Z"
+	}
+	if filters.Before != "" {
+		filters.Before += "T23:59:59Z"
+	}
+	var matching []search.Doc
+	for _, d := range src {
+		if search.MatchesFilters(d, filters) {
+			matching = append(matching, d)
+		}
+	}
+	query := q.Get("q")
+	if strings.TrimSpace(query) != "" {
+		matching = search.TokenSearch(matching, query)
+	}
+	docs := make([]map[string]any, 0, len(matching))
+	for _, d := range matching {
+		meta, err := h.metaFor(d.ID)
+		if err != nil {
+			docs = append(docs, map[string]any{"id": d.ID, "title": d.Title, "status": d.Status, "tags": d.Tags})
+			continue
+		}
+		docs = append(docs, map[string]any{
+			"id":        d.ID,
+			"title":     meta.Title,
+			"tags":      meta.Tags,
+			"status":    meta.Status,
+			"updatedAt": meta.UpdatedAt,
+			"updatedBy": meta.UpdatedBy,
+		})
+	}
+	return docs
+}
+
+func (h *Handlers) listDocuments(w http.ResponseWriter, r *http.Request) {
+	docs := h.filteredDocuments(r.URL.Query())
+	writeJSON(w, http.StatusOK, map[string]any{"documents": docs})
+}
+
+func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID      string   `json:"id"`
+		Title   string   `json:"title"`
+		Content string   `json:"content"`
+		Tags    []string `json:"tags"`
+		Status  string   `json:"status"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(body.ID) == "" {
+		writeError(w, http.StatusUnprocessableEntity, "id required")
+		return
+	}
+	id, err := h.Library.Create(body.ID, body.Content)
+	if err != nil {
+		writeError(w, statusFor(err), err.Error())
+		return
+	}
+	// Persist meta.json
+	folder, _ := library.ResolveExisting(h.Library.Root, id)
+	meta := metadata.New(id, body.Title, "api")
+	meta.Tags = body.Tags
+	if body.Status != "" {
+		meta.Status = body.Status
+	}
+	if err := meta.Validate(h.Meta.PreApprovedTags, h.Meta.TagsPolicy); err != nil {
+		// Revert the create on invalid meta
+		h.Library.Delete(id)
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := meta.Save(folder); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to save meta: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "title": meta.Title})
+}
+
+func (h *Handlers) getDocument(w http.ResponseWriter, r *http.Request, id string) {
+	id, err := library.DocumentID(id)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	content, err := h.Library.Read(id)
+	if err != nil {
+		writeError(w, statusFor(err), err.Error())
+		return
+	}
+	meta, _ := h.metaFor(id)
+	tempExists := false
+	if hastemp, _, err := library.HasTemp(h.Library.Root, id); err == nil {
+		tempExists = hastemp
+	}
+	doc := map[string]any{
+		"id":     id,
+		"title":  meta.Title,
+		"tags":   meta.Tags,
+		"status": meta.Status,
+		"body":   content,
+		"temp":   tempExists,
+	}
+	if meta != nil && meta.LockedBy != "" {
+		doc["lockedBy"] = meta.LockedBy
+		if meta.LockExpiresAt != nil {
+			doc["lockExpiresAt"] = meta.LockExpiresAt
+		}
+	}
+	writeJSON(w, http.StatusOK, doc)
+}
+
+func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id string) {
+	var body struct {
+		Content string   `json:"content"`
+		Comment string   `json:"comment"` // required for commit (spec §5.1)
+		Title   string   `json:"title"`
+		Tags    []string `json:"tags"`
+		Status  string   `json:"status"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	id, err := library.DocumentID(id)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	folder, err := library.ResolveExisting(h.Library.Root, id)
+	if err != nil {
+		writeError(w, statusFor(err), err.Error())
+		return
+	}
+	// Commit: write current.md + version record.
+	if _, err := h.Library.Update(id, body.Content); err != nil {
+		writeError(w, statusFor(err), err.Error())
+		return
+	}
+	meta, _ := h.metaFor(id)
+	ts, err := versioning.Commit(filepath.Join(folder, "history"), id, body.Content, "api", body.Comment)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	// Update meta
+	if body.Title != "" {
+		meta.Title = body.Title
+	}
+	if body.Tags != nil {
+		meta.Tags = body.Tags
+	}
+	if body.Status != "" {
+		meta.Status = body.Status
+	}
+	meta.ApplyUpdated("api")
+	if err := meta.Validate(h.Meta.PreApprovedTags, h.Meta.TagsPolicy); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := meta.Save(folder); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to save meta: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "version": ts})
+}
+
+func (h *Handlers) deleteDocument(w http.ResponseWriter, r *http.Request, id string) {
+	id, err := h.Library.Delete(id)
+	if err != nil {
+		writeError(w, statusFor(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "deleted": true})
+}
+
+func (h *Handlers) listHistory(w http.ResponseWriter, r *http.Request, id string) {
+	id, err := library.DocumentID(id)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	folder, err := library.ResolveExisting(h.Library.Root, id)
+	if err != nil {
+		writeError(w, statusFor(err), err.Error())
+		return
+	}
+	snaps, err := versioning.Snapshots(filepath.Join(folder, "history"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	versions := make([]map[string]any, 0, len(snaps))
+	for _, ts := range snaps {
+		rec, _ := versioning.ReadRecord(filepath.Join(folder, "history"), ts)
+		v := map[string]any{"timestamp": ts}
+		if rec != nil {
+			v["author"] = rec.Author
+			v["comment"] = rec.Comment
+		}
+		versions = append(versions, v)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"history": versions})
+}
+
+func (h *Handlers) getVersion(w http.ResponseWriter, r *http.Request, id, ts string) {
+	id, err := library.DocumentID(id)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	folder, err := library.ResolveExisting(h.Library.Root, id)
+	if err != nil {
+		writeError(w, statusFor(err), err.Error())
+		return
+	}
+	content, err := versioning.ReadSnapshot(filepath.Join(folder, "history"), ts)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "snapshot not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "timestamp": ts, "body": content})
+}
+
+func (h *Handlers) restoreVersion(w http.ResponseWriter, r *http.Request, id, ts string) {
+	var body struct {
+		Comment string `json:"comment"`
+	}
+	json.NewDecoder(r.Body).Decode(&body) // comment optional-ish
+	id, err := library.DocumentID(id)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	folder, err := library.ResolveExisting(h.Library.Root, id)
+	if err != nil {
+		writeError(w, statusFor(err), err.Error())
+		return
+	}
+	comment := body.Comment
+	if comment == "" {
+		comment = "restored from " + ts
+	}
+	currentPath := filepath.Join(folder, "current.md")
+	newTs, err := versioning.Restore(filepath.Join(folder, "history"), currentPath, ts, "api", comment)
+	if err != nil {
+		writeError(w, statusFor(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "version": newTs})
+}
+
+func (h *Handlers) handleSearch(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("q")
+	docs := h.filteredDocuments(r.URL.Query())
+	writeJSON(w, http.StatusOK, map[string]any{"query": q, "documents": docs})
+}
+
+func (h *Handlers) handleAdmin(w http.ResponseWriter, r *http.Request, parts []string) {
+	// /api/admin/locks and /api/admin/jobs
+	if len(parts) == 2 && parts[1] == "locks" {
+		writeJSON(w, http.StatusOK, map[string]any{"locks": []any{}})
+		return
+	}
+	if len(parts) == 2 && parts[1] == "jobs" {
+		writeJSON(w, http.StatusOK, map[string]any{"jobs": []any{}})
+		return
+	}
+	writeError(w, http.StatusNotFound, "unknown admin endpoint")
+}
+
+// --- helpers ---
+
+func (h *Handlers) metaFor(id string) (*metadata.Meta, error) {
+	folder, err := library.ResolveExisting(h.Library.Root, id)
+	if err != nil {
+		return nil, err
+	}
+	return metadata.Load(folder, h.Meta.PreApprovedTags, h.Meta.TagsPolicy)
+}
+
+func filepathJoin(elements ...string) string {
+	return filepath.Join(elements...)
+}
+
+func containsString(list []string, s string) bool {
+	for _, x := range list {
+		if strings.EqualFold(x, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// handleTemp handles /api/documents/{id}/temp[/download]
+func (h *Handlers) handleTemp(w http.ResponseWriter, r *http.Request, id string, parts []string) {
+	id, err := library.DocumentID(id)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	switch r.Method {
+	case http.MethodPut, http.MethodPost:
+		var body struct {
+			Content string `json:"content"`
+			User    string `json:"user"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		user := body.User
+		if user == "" {
+			user = "api"
+		}
+		name, err := library.WriteTemp(h.Library.Root, id, body.Content, user)
+		if err != nil {
+			writeError(w, statusFor(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"temp": name})
+	case http.MethodDelete:
+		if err := library.PurgeTemp(h.Library.Root, id); err != nil {
+			writeError(w, statusFor(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"purged": true})
+	case http.MethodGet:
+		if len(parts) >= 4 && parts[3] == "download" {
+			content, err := library.ReadTemp(h.Library.Root, id)
+			if err != nil {
+				writeError(w, statusFor(err), err.Error())
+				return
+			}
+			w.Header().Set("Content-Type", "text/markdown")
+			w.Header().Set("Content-Disposition", "attachment; filename=\"temp-"+id+".md\"")
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(content)))
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte(content))
+			return
+		}
+		// default: return scratch content
+		content, err := library.ReadTemp(h.Library.Root, id)
+		if err != nil {
+			writeError(w, statusFor(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"content": content})
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}

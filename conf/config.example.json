@@ -1,0 +1,33 @@
+{
+  "libraryFolder": "E:\\Library",
+  "cacheDb": "data/cache.db",
+  "webRoot": "web",
+  "listenAddr": "127.0.0.1:8080",
+  "authMode": "dev",
+  "expectedGroups": {
+    "MarkItDown\\Admins": "admin",
+    "MarkItDown\\Editors": "editor",
+    "MarkItDown\\Viewers": "viewer"
+  },
+  "devTestAccounts": [
+    { "username": "editor.alice", "role": "editor" },
+    { "username": "viewer.bob", "role": "viewer" },
+    { "username": "admin.cara", "role": "admin" }
+  ],
+  "lockTTLSeconds": 1800,
+  "lockConfirmTimeoutSeconds": 300,
+  "maxVersionsPerDocument": 20,
+  "tempFileMaxAgeSeconds": 86400,
+  "tags": { "policy": "open" },
+  "preApprovedTags": ["onboarding", "project-plans"],
+  "jobIntervalsSeconds": {
+    "scanner": 300,
+    "lockReaper": 60,
+    "tempSweeper": 600,
+    "imageCleanup": 3600,
+    "reconciler": 300,
+    "cacheRebuilder": 0
+  },
+  "logLevel": "info",
+  "enableHotReload": false
+}

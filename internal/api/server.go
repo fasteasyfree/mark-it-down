@@ -1,0 +1,169 @@
+// Package api wires the HTTP server, static file serving from web/,
+// JSON handlers, and middleware (spec §8).
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Server is the application HTTP server.
+type Server struct {
+	WebRoot string
+	// apiRouter handles /api/*; may be nil during skeleton phases.
+	apiRouter http.Handler
+}
+
+// New builds a Server whose static handler serves WebRoot, with API routes
+// and default middleware.
+func New(webRoot string, apiRouter http.Handler) *Server {
+	return &Server{WebRoot: webRoot, apiRouter: apiRouter}
+}
+
+// Handler returns the HTTP handler for the server.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	// Static files: serve everything not under /api from WebRoot.
+	mux.HandleFunc("/", s.serveStatic)
+	if s.apiRouter != nil {
+		mux.Handle("/api/", s.apiRouter)
+	}
+	return s.withMiddleware(mux)
+}
+
+// withMiddleware wraps the mux with common error handling.
+func (s *Server) withMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin != "" && !isAllowedOrigin(r.Host, origin) {
+			http.Error(w, "forbidden origin", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isAllowedOrigin(host, origin string) bool {
+	// Allow same-origin requests (no Origin header typical for same-origin).
+	if host == "" {
+		return true
+	}
+	// Origin like http://localhost:8080 — compare host part.
+	originHost := strings.TrimPrefix(origin, "http://")
+	originHost = strings.TrimPrefix(originHost, "https://")
+	originHost = strings.Split(originHost, "/")[0]
+	return strings.EqualFold(originHost, host)
+}
+
+// serveStatic serves files from WebRoot. Never serves files outside WebRoot.
+func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/" {
+		r.URL.Path = "/index.html"
+	}
+	// Clean the path and ensure it stays inside WebRoot.
+	path := filepath.Clean("/" + r.URL.Path)
+	full := filepath.Join(s.WebRoot, strings.TrimPrefix(path, "/"))
+	if !strings.HasPrefix(full, filepath.Clean(s.WebRoot)) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	fi, err := os.Stat(full)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if fi.IsDir() {
+		full = filepath.Join(full, "index.html")
+		if _, err := os.Stat(full); err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		fi, err = os.Stat(full)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	w.Header().Set("Content-Type", contentType(full))
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", fi.Size()))
+	w.WriteHeader(http.StatusOK)
+	f, err := os.Open(full)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := f.Read(buf)
+		if n > 0 {
+			w.Write(buf[:n])
+		}
+		if err != nil {
+			break
+		}
+	}
+}
+
+// writeJSON writes a JSON response with the given status code.
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	enc.Encode(v)
+}
+
+// writeError writes a JSON error response.
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]any{"error": msg})
+}
+
+// statusFor maps internal errors to HTTP status codes.
+func statusFor(err error) int {
+	if err == nil {
+		return http.StatusOK
+	}
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "not found") || strings.Contains(msg, "no such file"):
+		return http.StatusNotFound
+	case strings.Contains(msg, "locked"):
+		return http.StatusConflict
+	case strings.Contains(msg, "insufficient") || strings.Contains(msg, "forbidden"):
+		return http.StatusForbidden
+	case strings.Contains(msg, "required") || strings.Contains(msg, "validation") || strings.Contains(msg, "invalid"):
+		return http.StatusUnprocessableEntity
+	}
+	return http.StatusInternalServerError
+}
+
+func contentType(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".html":
+		return "text/html; charset=utf-8"
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".js":
+		return "text/javascript; charset=utf-8"
+	case ".json":
+		return "application/json; charset=utf-8"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".svg":
+		return "image/svg+xml"
+	case ".ico":
+		return "image/x-icon"
+	default:
+		return "application/octet-stream"
+	}
+}

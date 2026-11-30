@@ -1,0 +1,171 @@
+// Package metadata loads/saves and validates meta.json (spec §2.3).
+package metadata
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Meta is the on-disk metadata sidecar (spec §2.3).
+type Meta struct {
+	Title      string    `json:"title"`
+	Slug       string    `json:"slug"`
+	Tags       []string  `json:"tags"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+	CreatedBy  string    `json:"createdBy"`
+	UpdatedBy  string    `json:"updatedBy"`
+	Status     string    `json:"status"`
+	LockedBy   string    `json:"lockedBy,omitempty"`
+	LockedAt   *time.Time `json:"lockedAt,omitempty"`
+	LockExpiresAt *time.Time `json:"lockExpiresAt,omitempty"`
+}
+
+// ErrInvalid is returned when meta.json fails validation.
+type ErrInvalid struct{ Reason string }
+
+func (e *ErrInvalid) Error() string { return "invalid meta.json: " + e.Reason }
+
+// ValidStatus reports whether a status value is in the allowed set.
+func ValidStatus(s string) bool {
+	switch s {
+	case "draft", "published":
+		return true
+	}
+	return false
+}
+
+// New creates a fresh valid meta for a new document, stamping createdAt/updatedAt.
+func New(slug, title, createdBy string) *Meta {
+	now := time.Now().UTC()
+	return &Meta{
+		Title:     title,
+		Slug:      slug,
+		Tags:      []string{},
+		CreatedAt: now,
+		UpdatedAt: now,
+		CreatedBy: createdBy,
+		UpdatedBy: createdBy,
+		Status:    "draft",
+	}
+}
+
+// Validate checks the meta against spec rules. Callers must ensure
+// preApprovedTags is populated when policy == "pre-approved".
+func (m *Meta) Validate(preApprovedTags []string, tagsPolicy string) error {
+	if m.Slug == "" {
+		return &ErrInvalid{Reason: "slug required"}
+	}
+	if m.Title == "" {
+		return &ErrInvalid{Reason: "title required"}
+	}
+	if !ValidStatus(m.Status) {
+		return &ErrInvalid{Reason: fmt.Sprintf("status %q not allowed (draft|published)", m.Status)}
+	}
+	// Tags: normalize, dedupe, validate policy.
+	seen := map[string]bool{}
+	out := []string{}
+	for _, t := range m.Tags {
+		t = strings.ToLower(strings.TrimSpace(t))
+		if t == "" {
+			continue
+		}
+		if seen[t] {
+			continue
+		}
+		seen[t] = true
+		if tagsPolicy == "pre-approved" && !contains(preApprovedTags, t) {
+			return &ErrInvalid{Reason: fmt.Sprintf("tag %q not in pre-approved list", t)}
+		}
+		out = append(out, t)
+	}
+	m.Tags = out
+	sort.Strings(m.Tags)
+	if m.LockedBy != "" {
+		if m.LockedAt == nil {
+			return &ErrInvalid{Reason: "lockedBy set but lockedAt missing"}
+		}
+		if m.LockExpiresAt == nil {
+			return &ErrInvalid{Reason: "lockedBy set but lockExpiresAt missing"}
+		}
+		if !m.LockExpiresAt.After(*m.LockedAt) {
+			return &ErrInvalid{Reason: "lockExpiresAt must be after lockedAt"}
+		}
+	}
+	return nil
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// Save writes meta.json atomically-ish (temp + rename).
+func (m *Meta) Save(folder string) error {
+	if err := m.ValidateNoTags(); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal meta: %w", err)
+	}
+	tmp := filepath.Join(folder, ".meta.json.tmp")
+	final := filepath.Join(folder, "meta.json")
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return fmt.Errorf("write meta: %w", err)
+	}
+	if err := os.Rename(tmp, final); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("rename meta: %w", err)
+	}
+	return nil
+}
+
+// ValidateNoTags skips tag policy validation (caller already validated);
+// required checks remain.
+func (m *Meta) ValidateNoTags() error {
+	if m.Slug == "" {
+		return &ErrInvalid{Reason: "slug required"}
+	}
+	if m.Title == "" {
+		return &ErrInvalid{Reason: "title required"}
+	}
+	if !ValidStatus(m.Status) {
+		return &ErrInvalid{Reason: fmt.Sprintf("status %q not allowed", m.Status)}
+	}
+	return nil
+}
+
+// Load reads and validates meta.json at the given folder.
+func Load(folder string, preApprovedTags []string, tagsPolicy string) (*Meta, error) {
+	data, err := os.ReadFile(filepath.Join(folder, "meta.json"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("meta.json not found in %s", folder)
+		}
+		return nil, fmt.Errorf("read meta.json: %w", err)
+	}
+	var m Meta
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, &ErrInvalid{Reason: "invalid JSON: " + err.Error()}
+	}
+	if err := m.Validate(preApprovedTags, tagsPolicy); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// ApplyUpdated stamps updatedAt/updatedBy.
+func (m *Meta) ApplyUpdated(updatedBy string) {
+	m.UpdatedAt = time.Now().UTC()
+	m.UpdatedBy = updatedBy
+}
