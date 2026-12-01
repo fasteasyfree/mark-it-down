@@ -73,6 +73,18 @@ func (r *Runner) Stop() {
 	r.wg.Wait()
 }
 
+// RunAllNow fires each registered job once in its own goroutine. Used at
+// startup so the library is scanned immediately (spec §10).
+func (r *Runner) RunAllNow() {
+	r.mu.Lock()
+	jobs := make([]Job, len(r.jobs))
+	copy(jobs, r.jobs)
+	r.mu.Unlock()
+	for _, j := range jobs {
+		go r.runJob(j)
+	}
+}
+
 func (r *Runner) loop() {
 	r.mu.Lock()
 	jobs := make([]Job, len(r.jobs))

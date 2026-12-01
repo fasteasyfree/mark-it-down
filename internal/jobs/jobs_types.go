@@ -64,16 +64,24 @@ func pruneEmptyShards(root string) int {
 	return count
 }
 
-// LockReaper releases expired locks (spec §10).
+// LockReaper releases expired locks (spec §10). When a lock is released by
+// expiry, OnRelease is invoked with the document ID so the caller can clear
+// the persisted meta.json lock fields.
 type LockReaper struct {
-	Manager *locks.Manager
-	Every   time.Duration
+	Manager  *locks.Manager
+	Every    time.Duration
+	OnRelease func(id string)
 }
 
 func (j *LockReaper) Name() string        { return "lockReaper" }
 func (j *LockReaper) Interval() time.Duration { return j.Every }
 func (j *LockReaper) Run() error {
-	j.Manager.Reaper()
+	released := j.Manager.Reaper()
+	if j.OnRelease != nil {
+		for _, id := range released {
+			j.OnRelease(id)
+		}
+	}
 	return nil
 }
 

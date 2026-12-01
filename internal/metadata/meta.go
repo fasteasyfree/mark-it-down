@@ -26,6 +26,54 @@ type Meta struct {
 	LockExpiresAt *time.Time `json:"lockExpiresAt,omitempty"`
 }
 
+// UnmarshalJSON tolerates empty strings ("" or null) for the lock timestamps
+// — an on-disk meta.json with blanked lock fields must still load.
+func (m *Meta) UnmarshalJSON(data []byte) error {
+	type Alias Meta
+	type tmpMeta struct {
+		Alias
+		LockedAt     *string `json:"lockedAt"`
+		LockExpiresAt *string `json:"lockExpiresAt"`
+	}
+	var t tmpMeta
+	if err := json.Unmarshal(data, &t); err != nil {
+		return err
+	}
+	*m = Meta(t.Alias)
+	lockAt, err := parseLockTime(t.LockedAt)
+	if err != nil {
+		return err
+	}
+	expiresAt, err := parseLockTime(t.LockExpiresAt)
+	if err != nil {
+		return err
+	}
+	// Tolerate a half-blanked lock (holder set but timestamps missing/blank):
+	// treat the document as unlocked rather than failing the load.
+	if m.LockedBy != "" && (lockAt == nil || expiresAt == nil) {
+		m.LockedBy = ""
+	}
+	m.LockedAt = lockAt
+	m.LockExpiresAt = expiresAt
+	if m.LockedBy == "" {
+		m.LockedAt = nil
+		m.LockExpiresAt = nil
+	}
+	return nil
+}
+
+func parseLockTime(s *string) (*time.Time, error) {
+	if s == nil || strings.TrimSpace(*s) == "" {
+		return nil, nil
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05Z07:00"} {
+		if t, err := time.Parse(layout, strings.TrimSpace(*s)); err == nil {
+			return &t, nil
+		}
+	}
+	return nil, fmt.Errorf("parsing lock time %q: unrecognized format", *s)
+}
+
 // ErrInvalid is returned when meta.json fails validation.
 type ErrInvalid struct{ Reason string }
 

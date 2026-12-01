@@ -373,11 +373,9 @@ func (h *Handlers) getDocument(w http.ResponseWriter, r *http.Request, id string
 		doc["updatedAt"] = meta.UpdatedAt
 		doc["updatedBy"] = meta.UpdatedBy
 	}
-	if meta != nil && meta.LockedBy != "" {
+	if meta != nil && meta.LockedBy != "" && meta.LockExpiresAt != nil && meta.LockExpiresAt.After(time.Now()) {
 		doc["lockedBy"] = meta.LockedBy
-		if meta.LockExpiresAt != nil {
-			doc["lockExpiresAt"] = meta.LockExpiresAt
-		}
+		doc["lockExpiresAt"] = meta.LockExpiresAt
 	}
 	writeJSON(w, http.StatusOK, doc)
 }

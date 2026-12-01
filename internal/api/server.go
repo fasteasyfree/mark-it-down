@@ -15,6 +15,9 @@ type Server struct {
 	WebRoot string
 	// apiRouter handles /api/*; may be nil during skeleton phases.
 	apiRouter http.Handler
+	// NoCache, when true, sets Cache-Control: no-store on static responses
+	// (used in dev mode so stale assets are never served).
+	NoCache bool
 }
 
 // New builds a Server whose static handler serves WebRoot, with API routes
@@ -94,6 +97,11 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 	w.Header().Set("Content-Type", contentType(full))
+	if s.NoCache {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
+	}
 	http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
 }
 

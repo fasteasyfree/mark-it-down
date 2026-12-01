@@ -132,3 +132,33 @@ func TestApplyUpdated(t *testing.T) {
 		t.Fatal("updatedAt not refreshed")
 	}
 }
+
+func TestLoadEmptyLockFields(t *testing.T) {
+	dir := t.TempDir()
+	content := `{"title":"T","slug":"test-doc","tags":[],"createdAt":"2026-12-01T00:00:00Z","updatedAt":"2026-12-01T00:00:00Z","createdBy":"api","updatedBy":"api","status":"draft","lockedBy":"","lockedAt":"","lockExpiresAt":""}`
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(dir, nil, "open")
+	if err != nil {
+		t.Fatalf("load with empty lock fields: %v", err)
+	}
+	if m.LockedBy != "" || m.LockedAt != nil || m.LockExpiresAt != nil {
+		t.Fatalf("expected unlocked meta, got %+v", m)
+	}
+}
+
+func TestLoadHalfBlankedLock(t *testing.T) {
+	dir := t.TempDir()
+	content := `{"title":"T","slug":"test-doc","tags":[],"createdAt":"2026-12-01T00:00:00Z","updatedAt":"2026-12-01T00:00:00Z","createdBy":"api","updatedBy":"api","status":"draft","lockedBy":"admin.cara","lockedAt":"","lockExpiresAt":"2026-12-01T01:00:00Z"}`
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(dir, nil, "open")
+	if err != nil {
+		t.Fatalf("load with half-blanked lock: %v", err)
+	}
+	if m.LockedBy != "" {
+		t.Fatalf("expected half-blanked lock treated as unlocked, got %+v", m)
+	}
+}

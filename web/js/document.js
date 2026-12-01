@@ -282,12 +282,24 @@
     els.btnForceUnlock.hidden = !show;
   }
 
+  function currentUserName() {
+    if (typeof window.UserSwitcher === 'undefined' || !window.UserSwitcher.currentUser) return '';
+    return window.UserSwitcher.currentUser() || '';
+  }
+
+  // lockedBy is the authoritative owner (server-reported). The three modes:
+  //  - server says we hold it (lockedBy == current user) → mine
+  //  - server says someone else holds it → other
+  //  - server says nothing → unlocked
+  // The fresh-acquire path is handled explicitly in acquireLock (it renders
+  // the mine branch without waiting for the next server round-trip).
   function applyLockUI(lockedBy) {
-    const mine = state.isEditing;
-    const other = !!lockedBy;
+    const me = currentUserName();
+    const mine = !!lockedBy && !!me && lockedBy.toLowerCase() === me.toLowerCase();
+    const other = !!lockedBy && !mine;
+    state.isEditing = mine;
     state.isLockedByOther = other;
     if (other) {
-      state.isEditing = false;
       els.lockChip.hidden = false;
       els.lockChip.textContent = `Locked by ${lockedBy}`;
       els.lockChip.className = 'chip chip-locked';
@@ -300,17 +312,7 @@
       Editor.setReadOnly(true);
       setScratch('', '');
     } else if (mine) {
-      // we hold the checkout
-      els.lockChip.hidden = false;
-      els.lockChip.textContent = 'Checked out by you';
-      els.lockChip.className = 'chip chip-mine';
-      els.lockState.textContent = 'Checked out by you';
-      els.lockState.className = 'lock-state mine';
-      els.lockBanner.hidden = true;
-      els.btnLock.hidden = true;
-      els.btnUnlock.hidden = false;
-      Editor.setReadOnly(false);
-      updateCommitButton();
+      renderMineUI();
     } else {
       els.lockChip.hidden = true;
       els.lockState.textContent = 'Unlocked';
@@ -327,20 +329,37 @@
     updateCommitButton();
   }
 
+  // Renders the "we hold the checkout" UI branch (shared by the acquire path
+  // and the server-derived mine branch).
+  function renderMineUI() {
+    state.isEditing = true;
+    state.isLockedByOther = false;
+    els.lockChip.hidden = false;
+    els.lockChip.textContent = 'Checked out by you';
+    els.lockChip.className = 'chip chip-mine';
+    els.lockState.textContent = 'Checked out by you';
+    els.lockState.className = 'lock-state mine';
+    els.lockBanner.hidden = true;
+    els.btnLock.hidden = true;
+    els.btnUnlock.hidden = false;
+    Editor.setReadOnly(false);
+    updateCommitButton();
+  }
+
   async function acquireLock() {
     if (!state.currentId) return;
     try {
       await Api.acquireLock(state.currentId);
-      state.isEditing = true;
-      applyLockUI('');
+      renderMineUI();
     } catch (err) {
       state.isEditing = false;
-      applyLockUI('locked by another user');
       // re-read the doc so the banner/chip reflect reality
       try {
         const doc = await Api.getDocument(state.currentId);
         applyLockUI(doc.lockedBy || '');
-      } catch (_) {}
+      } catch (_) {
+        applyLockUI('');
+      }
       showBanner('Checkout failed: ' + err.message, 'warn');
     }
   }
@@ -629,7 +648,14 @@
 
   window.onUserChanged = () => {
     if (!state.currentId) return;
-    updateForceUnlockButton();
+    // Reset stale editing state: the previous user's checkout is gone from
+    // the frontend's perspective. Backend lock state (if any) is re-read.
+    state.isEditing = false;
+    state.viewingHistorical = null;
+    hideHistoricalBanner();
+    document.querySelectorAll('.history-item.is-viewing').forEach((el) => el.classList.remove('is-viewing'));
+    setScratch('', '');
+    loadDocument(state.currentId);
   };
 
   // Periodically refresh lock/activity state so others see temp activity.

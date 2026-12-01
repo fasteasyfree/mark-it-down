@@ -16,6 +16,7 @@ import (
 	"github.com/mark-it-down/mark-it-down/internal/jobs"
 	"github.com/mark-it-down/mark-it-down/internal/library"
 	"github.com/mark-it-down/mark-it-down/internal/locks"
+	"github.com/mark-it-down/mark-it-down/internal/metadata"
 )
 
 func main() {
@@ -69,10 +70,55 @@ func main() {
 		}
 	}
 
+	// Lock release hook: clear the persisted lock fields when the system
+	// reaper releases an expired lock (spec §10).
+	clearPersistedLock := func(id string) {
+		folder, err := library.ResolveExisting(lib.Root, id)
+		if err != nil {
+			return
+		}
+		meta, err := metadata.Load(folder, cfg.PreApprovedTags, string(cfg.TagsPolicy()))
+		if err != nil {
+			return
+		}
+		if meta.LockedBy == "" {
+			return
+		}
+		meta.LockedBy = ""
+		meta.LockedAt = nil
+		meta.LockExpiresAt = nil
+		if err := meta.Save(folder); err != nil {
+			log.Printf("lock reaper: failed to clear lock on %s: %v", id, err)
+		}
+	}
+	// Startup reconciliation + startup scans (spec §10): re-inject valid persisted
+	// locks, then run every job once in its own goroutine so the library is
+	// scanned immediately.
+	ids, err := lib.List()
+	if err == nil {
+		for _, id := range ids {
+			folder, err := library.ResolveExisting(lib.Root, id)
+			if err != nil {
+				continue
+			}
+			meta, err := metadata.Load(folder, cfg.PreApprovedTags, string(cfg.TagsPolicy()))
+			if err != nil {
+				continue
+			}
+			if meta.LockedBy == "" || meta.LockedAt == nil || meta.LockExpiresAt == nil {
+				continue
+			}
+			lock := &locks.Lock{LockedBy: meta.LockedBy, LockedAt: *meta.LockedAt, LockExpiresAt: *meta.LockExpiresAt}
+			if lockMgr.ValidateOnStartup(id, lock) == nil {
+				clearPersistedLock(id)
+			}
+		}
+	}
+
 	// Scheduled jobs (spec §10)
 	runner := jobs.NewRunner()
 	runner.Add(&jobs.Scanner{Library: lib, Every: time.Duration(cfg.JobIntervals.Scanner) * time.Second})
-	runner.Add(&jobs.LockReaper{Manager: lockMgr, Every: time.Duration(cfg.JobIntervals.LockReaper) * time.Second})
+	runner.Add(&jobs.LockReaper{Manager: lockMgr, Every: time.Duration(cfg.JobIntervals.LockReaper) * time.Second, OnRelease: clearPersistedLock})
 	runner.Add(&jobs.TempSweeper{Library: lib, MaxAge: time.Duration(cfg.TempFileMaxAgeSeconds) * time.Second, Every: time.Duration(cfg.JobIntervals.TempSweeper) * time.Second})
 	runner.Add(&jobs.Reconciler{Library: lib, Every: time.Duration(cfg.JobIntervals.Reconciler) * time.Second, OnChange: func(id string) {}})
 	if cfg.JobIntervals.ImageCleanup > 0 {
@@ -83,12 +129,16 @@ func main() {
 	}
 	runner.Start()
 	defer runner.Stop()
+	runner.RunAllNow()
 
 	var apiHandler http.Handler = http.HandlerFunc(handlers.Handle)
 	if cfg.AuthMode == config.AuthModeDev {
 		apiHandler = auth.DevMiddleware(accounts, apiHandler)
 	}
 	srv := api.New(cfg.WebRoot, apiHandler)
+	if cfg.AuthMode == config.AuthModeDev {
+		srv.NoCache = true
+	}
 
 	log.Printf("mark-it-down listening on %s (web: %s, library: %s)", cfg.ListenAddr, cfg.WebRoot, lib.Root)
 	log.Fatal(http.ListenAndServe(cfg.ListenAddr, srv.Handler()))
