@@ -5,7 +5,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+
+	"github.com/mark-it-down/mark-it-down/internal/auth"
 
 	"github.com/mark-it-down/mark-it-down/internal/library"
 	"github.com/mark-it-down/mark-it-down/internal/metadata"
@@ -77,6 +81,10 @@ func (h *Handlers) handleLock(w http.ResponseWriter, r *http.Request, id string,
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"released": true, "lockedBy": released.LockedBy})
 	case "force":
+		if roleFromRequest(r) != auth.RoleAdmin {
+			writeError(w, http.StatusForbidden, "force unlock requires the admin role")
+			return
+		}
 		released, err := m.ForceRelease(id)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
@@ -101,6 +109,8 @@ func (h *Handlers) handleLock(w http.ResponseWriter, r *http.Request, id string,
 		writeJSON(w, http.StatusOK, map[string]any{"expiresAt": lock.LockExpiresAt})
 	}
 }
+
+var imgIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // handleImages handles /api/documents/{id}/images[/{imageId}]
 func (h *Handlers) handleImages(w http.ResponseWriter, r *http.Request, id string, parts []string) {
@@ -167,6 +177,12 @@ func (h *Handlers) handleImages(w http.ResponseWriter, r *http.Request, id strin
 		}
 		if len(parts) == 4 {
 			imageID := parts[3]
+			if imgIDRe.MatchString(imageID) {
+				// valid
+			} else {
+				writeError(w, http.StatusBadRequest, "invalid image id")
+				return
+			}
 			for _, ext := range []string{".png", ".jpg", ".jpeg", ".gif", ".webp"} {
 				p := filepath.Join(imagesDir, imageID+ext)
 				if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
@@ -176,7 +192,7 @@ func (h *Handlers) handleImages(w http.ResponseWriter, r *http.Request, id strin
 						return
 					}
 					w.Header().Set("Content-Type", contentType(p))
-					w.Header().Set("Content-Length", fmtSprintf("%d", len(data)))
+					w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 					w.WriteHeader(http.StatusOK)
 					w.Write(data)
 					return

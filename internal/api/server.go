@@ -4,7 +4,6 @@ package api
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -88,24 +87,14 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	w.Header().Set("Content-Type", contentType(full))
-	w.Header().Set("Content-Length", fmt.Sprintf("%d", fi.Size()))
-	w.WriteHeader(http.StatusOK)
 	f, err := os.Open(full)
 	if err != nil {
+		http.NotFound(w, r)
 		return
 	}
 	defer f.Close()
-	buf := make([]byte, 32*1024)
-	for {
-		n, err := f.Read(buf)
-		if n > 0 {
-			w.Write(buf[:n])
-		}
-		if err != nil {
-			break
-		}
-	}
+	w.Header().Set("Content-Type", contentType(full))
+	http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
 }
 
 // writeJSON writes a JSON response with the given status code.
@@ -113,7 +102,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
 	enc.Encode(v)
 }
 

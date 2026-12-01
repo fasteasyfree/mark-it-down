@@ -17,6 +17,7 @@ type Doc struct {
 	Tags       []string
 	CreatedAt  string // ISO-ish, compared lexicographically
 	UpdatedAt  string
+	UpdatedBy  string
 	Body       string
 	FirstPara  string
 	ImageDescs []string

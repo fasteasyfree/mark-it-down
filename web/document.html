@@ -14,6 +14,8 @@
     <a class="brand" href="/"><span class="brand-mark"></span> Mark It Down</a>
     <nav class="header-nav">
       <a class="btn btn-ghost" href="/">← All documents</a>
+      <select id="user-switcher" class="user-switcher" aria-label="Switch dev user"></select>
+      <span id="user-role-chip" class="chip chip-role" hidden></span>
     </nav>
   </header>
 
@@ -63,6 +65,11 @@
 
           <div id="lock-banner" class="lock-banner" hidden></div>
 
+          <div id="historical-banner" class="global-banner info" hidden>
+            <span id="historical-banner-text"></span>
+            <button id="btn-back-current" type="button" class="btn btn-outline btn-sm">Back to current</button>
+          </div>
+
           <div class="editor-frame">
             <div id="image-prompt" class="image-prompt" hidden>
               <div class="image-prompt-head">
@@ -78,24 +85,17 @@
             <textarea id="editor-textarea" aria-label="Document body"></textarea>
           </div>
 
-          <div class="scratch-row">
-            <span id="scratch-state" class="scratch-state"></span>
-            <span class="scratch-hint">Scratch is saved while checked out — commit to publish a version.</span>
-          </div>
-
-          <form id="commit-form" class="commit-bar" novalidate>
-            <textarea id="commit-comment" rows="2" maxlength="500" placeholder="Describe this change (required)…"></textarea>
-            <button id="btn-commit" type="submit" class="btn btn-primary" disabled>Commit</button>
-          </form>
         </div>
 
         <aside class="doc-side" aria-label="Document management">
           <div class="side-card">
             <h3 class="side-title">Checkout</h3>
             <span id="lock-state" class="lock-state" role="status"></span>
+            <span id="edit-activity" class="edit-activity" aria-live="polite"></span>
             <div class="lock-actions">
               <button id="btn-lock" class="btn btn-outline">Acquire checkout</button>
               <button id="btn-unlock" class="btn btn-outline" hidden>Release checkout</button>
+              <button id="btn-force-unlock" class="btn btn-outline btn-sm" hidden>Force unlock (admin)</button>
             </div>
             <p class="muted-sm">Editing, scratch-save, commits, tags, history restores and delete all require a checkout.</p>
           </div>
@@ -127,6 +127,16 @@
             </dl>
           </div>
 
+          <div class="side-card side-commit">
+            <h3 class="side-title">Commit changes</h3>
+            <p class="muted-sm">Scratch syncs automatically while checked out. Commit to publish a version.</p>
+            <span id="scratch-state" class="scratch-state" aria-live="polite"></span>
+            <form id="commit-form" class="commit-bar" novalidate>
+              <textarea id="commit-comment" rows="2" maxlength="500" placeholder="Describe this change (required)…"></textarea>
+              <button id="btn-commit" type="submit" class="btn btn-primary" disabled title="Hold the checkout to commit">Commit</button>
+            </form>
+          </div>
+
           <div class="side-card">
             <h3 class="side-title">Version history</h3>
             <ul id="history-list" class="history-list"></ul>
@@ -142,6 +152,7 @@
   </main>
 
   <script src="/js/api.js"></script>
+  <script src="/js/user.js"></script>
   <script src="/js/editor/editor.js"></script>
   <script src="/js/document.js"></script>
 </body>

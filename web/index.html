@@ -9,7 +9,11 @@
 <body class="page-home">
   <header class="app-header">
     <a class="brand" href="/"><span class="brand-mark"></span> Mark It Down</a>
-    <a class="btn btn-primary" href="/document.html?new=1">+ New document</a>
+    <div class="header-user">
+      <select id="user-switcher" class="user-switcher" aria-label="Switch dev user"></select>
+      <span id="user-role-chip" class="chip chip-role" hidden></span>
+      <a class="btn btn-primary" href="/document.html?new=1">+ New document</a>
+    </div>
   </header>
 
   <main class="home-main">
@@ -34,6 +38,7 @@
   </main>
 
   <script src="/js/api.js"></script>
+  <script src="/js/user.js"></script>
   <script src="/js/home.js"></script>
 </body>
 </html>

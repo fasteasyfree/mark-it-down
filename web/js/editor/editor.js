@@ -90,11 +90,15 @@ const Editor = (() => {
             }
           }
         }
-        // disallow arbitrary remote images; only relative images/<id>.<ext>
+        // disallow arbitrary remote images; only relative images/<id>.<ext>,
+        // and remap them to the API image route so the preview can render them
         if (tag === 'img') {
           const src = el.getAttribute('src') || '';
-          if (src && !/^images\/[A-Za-z0-9_.-]+\.(png|jpe?g|gif|webp|svg)$/i.test(src)) {
+          if (src && !/^images\/[A-Za-z0-9_.-]+\.(png|jpe?g|gif|webp)$/i.test(src)) {
             el.removeAttribute('src');
+          } else if (src) {
+            const mapped = imagesPreviewHandler(src);
+            if (mapped && mapped !== src) el.setAttribute('src', mapped);
           }
           el.removeAttribute('srcset');
         }

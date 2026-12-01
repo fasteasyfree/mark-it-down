@@ -157,3 +157,41 @@ func PurgeTemp(root, id string) error {
 	}
 	return nil
 }
+
+// TempInfo returns the parsed sidecar for the existing temp file, plus whether
+// one exists. If no temp file exists, found is false and info is nil.
+func TempInfo(root, id string) (info *TempMeta, found bool, err error) {
+	id, err = DocumentID(id)
+	if err != nil {
+		return nil, false, err
+	}
+	folder, err := ResolveExisting(root, id)
+	if err != nil {
+		return nil, false, err
+	}
+	tmpDir := filepath.Join(folder, "temp")
+	entries, err := os.ReadDir(tmpDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, "-temp.md") {
+			continue
+		}
+		sidecarPath := filepath.Join(tmpDir, strings.TrimSuffix(name, ".md")+".json")
+		data, err := os.ReadFile(sidecarPath)
+		if err != nil {
+			return nil, true, nil // temp exists but sidecar is unreadable
+		}
+		var meta TempMeta
+		if err := json.Unmarshal(data, &meta); err != nil {
+			return nil, true, nil
+		}
+		return &meta, true, nil
+	}
+	return nil, false, nil
+}

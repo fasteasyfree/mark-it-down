@@ -30,6 +30,11 @@
     imagePromptForm: $('#image-prompt-form'),
     imageCancel: $('#image-prompt-cancel'),
     scratchState: $('#scratch-state'),
+    editActivity: $('#edit-activity'),
+    btnForceUnlock: $('#btn-force-unlock'),
+    historicalBanner: $('#historical-banner'),
+    historicalBannerText: $('#historical-banner-text'),
+    btnBackCurrent: $('#btn-back-current'),
     commitForm: $('#commit-form'),
     commitComment: $('#commit-comment'),
     commitBtn: $('#btn-commit'),
@@ -62,6 +67,12 @@
     createdAt: '',
     updatedAt: '',
     by: '',
+    temp: false,
+    tempUser: '',
+    tempLastUpdatedAt: '',
+    lockExpiresAt: '',
+    viewingHistorical: null, // { ts, comment }
+    historyCache: new Map(),
   };
 
   // ---------- helpers ----------
@@ -121,10 +132,10 @@
     try {
       doc = await Api.getDocument(id);
     } catch (err) {
-      showBanner('Failed to load document: ' + err.message);
+      showBanner('Failed to load document: ' + err.message, 'error');
       els.viewerView.hidden = true;
-      els.creationView.hidden = false; // fall back to creation view with a hint
-      els.newForm.querySelector('h2').textContent = 'Document unavailable';
+      els.creationView.hidden = true;
+      els.crumbId.textContent = '—';
       return;
     }
     state.currentId = doc.id || id;
@@ -132,7 +143,17 @@
     state.title = doc.title || '';
     state.status = doc.status || 'draft';
     state.tags = Array.isArray(doc.tags) ? [...doc.tags] : [];
+    state.lockedBy = doc.lockedBy || '';
     state.isLockedByOther = !!doc.lockedBy;
+    state.temp = !!doc.temp;
+    state.tempUser = doc.tempUser || '';
+    state.tempLastUpdatedAt = doc.tempLastUpdatedAt || '';
+    state.lockExpiresAt = doc.lockExpiresAt || '';
+    state.viewingHistorical = null;
+    state.createdAt = doc.createdAt || '';
+    state.updatedAt = doc.updatedAt || '';
+    state.by = doc.updatedBy || '';
+    hideHistoricalBanner();
     document.title = `Mark It Down — ${state.title || state.currentId}`;
 
     els.creationView.hidden = true;
@@ -144,21 +165,9 @@
     els.statusSelect.value = state.status;
     els.metaId.textContent = state.currentId;
 
-    // best-effort meta for the Details card (list endpoint has no dates per-doc
-    // beyond updatedBy; fall back gracefully)
-    const listInfo = await getListInfo(state.currentId);
-    if (listInfo) {
-      state.createdAt = listInfo.createdAt || '';
-      state.updatedAt = listInfo.updatedAt || '';
-      state.by = listInfo.updatedBy || '';
-      els.metaCreated.textContent = state.createdAt ? formatDate(state.createdAt) : '—';
-      els.metaUpdated.textContent = state.updatedAt ? formatDate(state.updatedAt) : '—';
-      els.metaBy.textContent = state.by || '—';
-    } else {
-      els.metaCreated.textContent = '—';
-      els.metaUpdated.textContent = '—';
-      els.metaBy.textContent = '—';
-    }
+    els.metaCreated.textContent = state.createdAt ? formatDate(state.createdAt) : '—';
+    els.metaUpdated.textContent = state.updatedAt ? formatDate(state.updatedAt) : '—';
+    els.metaBy.textContent = state.by || '—';
 
     // initialize the editor
     Editor.init({
@@ -182,23 +191,97 @@
     loadHistory();
   }
 
-  async function getListInfo(id) {
-    try {
-      const res = await Api.listDocuments({ q: '', status: '', tag: '' });
-      const found = (res.documents || []).find((d) => d.id === id);
-      return found || null;
-    } catch {
-      return null;
-    }
-  }
-
   function formatDate(s) {
     const d = new Date(s);
     if (isNaN(d)) return String(s);
     return d.toLocaleString();
   }
 
+  // ---------- historical view ----------
+  function showHistoricalBanner(ts, comment) {
+    els.historicalBannerText.textContent = `Viewing historical version ${ts}${comment ? ` — ${comment}` : ''} — read only.`;
+    els.historicalBanner.hidden = false;
+  }
+
+  function hideHistoricalBanner() {
+    if (els.historicalBanner) els.historicalBanner.hidden = true;
+  }
+
+  function backToCurrent() {
+    if (!state.viewingHistorical) return;
+    state.viewingHistorical = null;
+    hideHistoricalBanner();
+    Editor.setValue(state.body);
+    document.querySelectorAll('.history-item.is-viewing').forEach((el) => el.classList.remove('is-viewing'));
+    applyLockUI(state.lockedBy || '');
+  }
+
+  async function showHistorical(ts, comment) {
+    if (!state.currentId) return;
+    try {
+      const res = await Api.getVersion(state.currentId, ts);
+      const body = res && typeof res.body === 'string' ? res.body : '';
+      state.viewingHistorical = { ts, comment: comment || '' };
+      hideHistoricalBanner();
+      showHistoricalBanner(ts, comment || '');
+      Editor.setValue(body);
+      Editor.setReadOnly(true);
+      setScratch('', '');
+      updateCommitButton();
+      document.querySelectorAll('.history-item.is-viewing').forEach((el) => el.classList.remove('is-viewing'));
+      const item = document.querySelector(`.history-item[data-ts="${CSS.escape(ts)}"]`);
+      if (item) item.classList.add('is-viewing');
+    } catch (err) {
+      showBanner('Failed to open version: ' + err.message, 'warn');
+    }
+  }
+
   // ---------- lock / checkout ----------
+  function formatRelative(s) {
+    if (!s) return '';
+    const d = new Date(s);
+    if (isNaN(d)) return '';
+    const diff = d.getTime() - Date.now();
+    const abs = Math.abs(diff);
+    const mins = Math.round(abs / 60000);
+    let rel;
+    if (abs < 60000) rel = 'just now';
+    else if (mins < 60) rel = diff > 0 ? `in ${mins} min` : `${mins} min ago`;
+    else if (mins < 60 * 24) rel = `${Math.round(mins / 60)} h ago`;
+    else rel = `${Math.round(mins / 60 / 24)} d ago`;
+    return `${d.toLocaleString()} (${rel})`;
+  }
+
+  function renderActivity() {
+    if (!els.editActivity) return;
+    const claims = [];
+    if (state.temp && state.tempUser) {
+      claims.push(`Actively being edited by ${state.tempUser}`);
+      if (state.tempLastUpdatedAt) claims.push(`last updated ${formatRelative(state.tempLastUpdatedAt)}`);
+    } else if (state.temp) {
+      claims.push('Actively being edited');
+      if (state.tempLastUpdatedAt) claims.push(`last updated ${formatRelative(state.tempLastUpdatedAt)}`);
+    }
+    if (state.lockExpiresAt) {
+      const d = new Date(state.lockExpiresAt);
+      if (!isNaN(d)) {
+        claims.push(d > new Date() ? `Locked — will be released by system ${formatRelative(state.lockExpiresAt)}` : 'Lock expired — will be released by system');
+      }
+    }
+    els.editActivity.textContent = claims.join(' · ');
+    els.editActivity.classList.toggle('active', claims.length > 0);
+  }
+
+  function isAdmin() {
+    return typeof window.UserSwitcher !== 'undefined' && window.UserSwitcher.currentRole && window.UserSwitcher.currentRole() === 'admin';
+  }
+
+  function updateForceUnlockButton() {
+    if (!els.btnForceUnlock) return;
+    const show = isAdmin() && !!(state.isLockedByOther || state.isEditing);
+    els.btnForceUnlock.hidden = !show;
+  }
+
   function applyLockUI(lockedBy) {
     const mine = state.isEditing;
     const other = !!lockedBy;
@@ -239,6 +322,8 @@
       Editor.setReadOnly(true);
       setScratch('', '');
     }
+    renderActivity();
+    updateForceUnlockButton();
     updateCommitButton();
   }
 
@@ -274,6 +359,7 @@
 
   // ---------- scratch ----------
   function onEditorChange(content) {
+    if (state.viewingHistorical) return;
     state.body = content;
     if (!state.isEditing) { setScratch('', ''); return; }
     setScratch('Saving scratch…', 'saving');
@@ -295,7 +381,7 @@
   // ---------- commit ----------
   function updateCommitButton() {
     const comment = els.commitComment.value.trim();
-    els.commitBtn.disabled = !state.isEditing || !comment || !state.currentId;
+    els.commitBtn.disabled = !state.isEditing || !comment || !state.currentId || !!state.viewingHistorical;
   }
 
   els.commitComment.addEventListener('input', updateCommitButton);
@@ -440,6 +526,9 @@
       for (const v of [...versions].reverse()) {
         const li = document.createElement('li');
         li.className = 'history-item';
+        li.setAttribute('data-ts', v.timestamp);
+        li.title = 'Click to view this version (read-only)';
+        li.addEventListener('click', () => showHistorical(v.timestamp, v.comment || ''));
         const ts = document.createElement('span');
         ts.className = 'history-ts';
         ts.textContent = v.timestamp;
@@ -453,7 +542,11 @@
           btn.className = 'btn btn-outline btn-sm';
           btn.textContent = 'Restore';
           btn.type = 'button';
-          btn.addEventListener('click', () => restoreVersion(v.timestamp));
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (state.viewingHistorical) backToCurrent();
+            restoreVersion(v.timestamp);
+          });
           li.appendChild(btn);
         }
         els.historyList.appendChild(li);
@@ -469,6 +562,7 @@
 
   async function restoreVersion(ts) {
     if (!state.currentId) return;
+    if (state.viewingHistorical) backToCurrent();
     try {
       await Api.restoreVersion(state.currentId, ts, 'restored from history');
       const doc = await Api.getDocument(state.currentId);
@@ -482,6 +576,7 @@
       els.statusSelect.value = state.status;
       showBanner('Version restored.', 'info');
       loadHistory();
+      loadDocument(state.currentId);
     } catch (err) {
       showBanner('Restore failed: ' + err.message);
     }
@@ -509,6 +604,75 @@
   els.btnLock.addEventListener('click', acquireLock);
   els.btnUnlock.addEventListener('click', releaseLock);
 
+  if (els.btnBackCurrent) {
+    els.btnBackCurrent.addEventListener('click', backToCurrent);
+  }
+
+  if (els.btnForceUnlock) {
+    els.btnForceUnlock.addEventListener('click', forceUnlock);
+  }
+
+  async function forceUnlock() {
+    if (!state.currentId) return;
+    els.btnForceUnlock.disabled = true;
+    try {
+      await Api.forceUnlock(state.currentId);
+      state.isEditing = false;
+      showBanner('Checkout force-released.', 'info');
+      await refreshDocument();
+    } catch (err) {
+      showBanner('Force unlock failed: ' + err.message, 'warn');
+    } finally {
+      els.btnForceUnlock.disabled = false;
+    }
+  }
+
+  window.onUserChanged = () => {
+    if (!state.currentId) return;
+    updateForceUnlockButton();
+  };
+
+  // Periodically refresh lock/activity state so others see temp activity.
+  let refreshTimer = null;
+  function startPolling() {
+    stopPolling();
+    refreshTimer = setInterval(() => {
+      if (!state.currentId || document.hidden) return;
+      if (state.viewingHistorical) return;
+      refreshDocument().catch(() => {});
+    }, 8000);
+  }
+  function stopPolling() {
+    if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
+  }
+
+  async function refreshDocument() {
+    if (!state.currentId) return;
+    try {
+      const doc = await Api.getDocument(state.currentId);
+      state.lockedBy = doc.lockedBy || '';
+      state.isLockedByOther = !!doc.lockedBy;
+      state.temp = !!doc.temp;
+      state.tempUser = doc.tempUser || '';
+      state.tempLastUpdatedAt = doc.tempLastUpdatedAt || '';
+      state.lockExpiresAt = doc.lockExpiresAt || '';
+      state.createdAt = doc.createdAt || state.createdAt;
+      state.updatedAt = doc.updatedAt || state.updatedAt;
+      state.by = doc.updatedBy || state.by;
+      els.metaCreated.textContent = state.createdAt ? formatDate(state.createdAt) : '—';
+      els.metaUpdated.textContent = state.updatedAt ? formatDate(state.updatedAt) : '—';
+      els.metaBy.textContent = state.by || '—';
+      // keep body in sync only if the user isn't actively typing
+      if (!state.isEditing && !state.viewingHistorical) {
+        state.body = doc.body;
+        if (!els.textarea.matches(':focus')) {
+          Editor.setValue(doc.body);
+        }
+      }
+      applyLockUI(doc.lockedBy || '');
+    } catch (_) {}
+  }
+
   // ---------- wire tags ----------
   els.tagInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && state.isEditing) { e.preventDefault(); addTag(); }
@@ -526,6 +690,7 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (!els.imagePrompt.hidden) Editor.cancelImagePrompt();
+      if (state.viewingHistorical) backToCurrent();
       if (!els.btnDeleteConfirm.hidden) {
         els.btnDeleteConfirm.hidden = true;
         els.btnDelete.hidden = false;
@@ -534,14 +699,23 @@
   });
 
   // ---------- init ----------
-  if (isNew) {
-    initNewMode();
-  } else if (docId) {
-    loadDocument(docId);
+  function initApp() {
+    if (isNew) {
+      initNewMode();
+    } else if (docId) {
+      loadDocument(docId).then(() => startPolling());
+      window.addEventListener('beforeunload', stopPolling);
+    } else {
+      showBanner('No document specified.', 'warn');
+      history.replaceState({}, '', '/');
+      setTimeout(() => { location.href = '/'; }, 1200);
+    }
+  }
+
+  if (typeof window.UserSwitcher !== 'undefined') {
+    window.UserSwitcher.load().then(initApp).catch(initApp);
   } else {
-    showBanner('No document specified.', 'warn');
-    history.replaceState({}, '', '/');
-    setTimeout(() => { location.href = '/'; }, 1200);
+    initApp();
   }
 
   // keep tag input disabled visually when not editing (CSS class toggles on body)

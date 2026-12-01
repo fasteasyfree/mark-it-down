@@ -109,3 +109,41 @@ func EnsureDevMode(host string) error {
 	}
 	return nil // hostname with dots (e.g. a dedicated dev host) is accepted; review before prod
 }
+
+// DevUserHeader is the header the dev-mode frontend sends to select the active
+// dev account. Dev mode only — never trusted in IIS mode.
+const DevUserHeader = "X-Dev-User"
+
+// Accounts is a list of dev accounts used in dev mode.
+type Account = DevAccount
+
+// DevMiddleware injects claims from the X-Dev-User header. If the header is
+// absent or does not match a configured account, the request is passed through
+// with no claims (handlers fall back to "api"). Never trust this middleware
+// outside dev mode.
+func DevMiddleware(accounts []DevAccount, next http.Handler) http.Handler {
+	type account struct{ Username string; Role Role }
+	byName := map[string]account{}
+	for _, a := range accounts {
+		if a.Username == "" {
+			continue
+		}
+		byName[strings.ToLower(a.Username)] = account{Username: a.Username, Role: Role(a.Role)}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := r.Header.Get(DevUserHeader)
+		if name == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if acct, ok := byName[strings.ToLower(name)]; ok {
+			if acct.Role != RoleViewer && acct.Role != RoleEditor && acct.Role != RoleAdmin {
+				next.ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, WithClaims(r, Claim{Username: acct.Username, Role: acct.Role}))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

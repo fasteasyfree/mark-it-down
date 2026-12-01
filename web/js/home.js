@@ -125,5 +125,5 @@
     els.filterStatus.addEventListener(evt, scheduleLoad);
   });
 
-  load();
+  UserSwitcher.load().then(() => load());
 })();

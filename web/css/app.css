@@ -21,6 +21,9 @@
 
 html, body { height: 100%; }
 
+/* [hidden] must win over any display rule (creation view, viewer view, ...) */
+[hidden] { display: none !important; }
+
 body {
   margin: 0;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -293,7 +296,10 @@ body {
 .lock-banner:empty { display: none; }
 
 .editor-frame { position: relative; }
-.editor-frame textarea { display: none; }
+/* the original plain textarea is hidden by EasyMDE at runtime; keep it hidden
+   even before that (and on restore). Do NOT hide .CodeMirror's inner textarea —
+   that is the actual input and must stay focusable. */
+#editor-textarea { display: none; }
 
 .image-prompt {
   position: absolute;
@@ -322,19 +328,24 @@ body {
 }
 .image-prompt-form input:focus { outline: 2px solid rgba(59,130,246,0.35); }
 
-.scratch-row { display: flex; align-items: baseline; gap: 12px; font-size: 12.5px; }
-.scratch-hint { color: var(--muted); }
-.scratch-state { font-weight: 600; color: var(--muted); min-width: 110px; }
+.scratch-state { font-weight: 600; font-size: 12px; color: var(--muted); min-width: 0; }
 .scratch-state.saving { color: #92400e; }
 .scratch-state.saved { color: #166534; }
 
 .commit-bar {
   display: flex;
-  gap: 10px;
-  align-items: flex-end;
+  flex-direction: column;
+  gap: 8px;
   border-top: 1px solid var(--border);
   padding-top: 12px;
 }
+
+.side-commit .commit-bar {
+  border-top: none;
+  padding-top: 0;
+}
+.side-commit .commit-bar textarea { width: 100%; }
+.side-commit .commit-bar .btn { width: 100%; justify-content: center; }
 .commit-bar textarea {
   flex: 1 1 auto;
   font: inherit;
@@ -424,3 +435,33 @@ body {
   .home-toolbar { flex-direction: column; }
   .home-toolbar select { width: auto; }
 }
+
+/* ---------- user switcher (dev mode) ---------- */
+.header-user { display: flex; align-items: center; gap: 10px; }
+.user-switcher {
+  font: inherit;
+  font-size: 12.5px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--text);
+  cursor: pointer;
+}
+.chip-role { background: #f3f4f6; color: #374151; border-color: #d1d5db; font-family: ui-monospace, monospace; font-size: 11px; }
+.chip-role.role-admin { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
+.chip-role.role-editor { background: #dbeafe; color: #1e40af; border-color: #93c5fd; }
+.chip-role.role-viewer { background: #f3f4f6; color: #374151; border-color: #d1d5db; }
+
+/* ---------- edit activity ---------- */
+.edit-activity { display: block; margin-top: 6px; font-size: 12px; color: var(--muted); line-height: 1.45; }
+.edit-activity.active { color: #1e40af; font-weight: 600; }
+
+/* ---------- historical view ---------- */
+#historical-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.history-item { cursor: pointer; }
+.history-item:hover { border-color: var(--accent); }
+.history-item.is-viewing { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(59,130,246,0.25); background: #eff6ff; }
+
+.global-banner[hidden] { display: none; }
+#historical-banner .btn { margin-left: auto; }

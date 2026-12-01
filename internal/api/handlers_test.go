@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mark-it-down/mark-it-down/internal/auth"
 	"github.com/mark-it-down/mark-it-down/internal/library"
 	"github.com/mark-it-down/mark-it-down/internal/locks"
 	"github.com/mark-it-down/mark-it-down/internal/metadata"
@@ -23,15 +24,43 @@ func newTestServer(t *testing.T) (*httptest.Server, *library.Library, *locks.Man
 	}
 	lm := locks.New(30*time.Minute, 5*time.Minute)
 	metaSvc := &MetaService{PreApprovedTags: []string{}, TagsPolicy: "open"}
-	h := NewHandlers(Deps{Library: lib, Meta: metaSvc, LockMgr: lm})
+	h := NewHandlers(Deps{Library: lib, Meta: metaSvc, LockMgr: lm, Accounts: []auth.DevAccount{
+		{Username: "admin.cara", Role: "admin"},
+		{Username: "editor.alice", Role: "editor"},
+		{Username: "viewer.bob", Role: "viewer"},
+	}})
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/", h.Handle)
+	mux.Handle("/api/", auth.DevMiddleware([]auth.DevAccount{
+		{Username: "admin.cara", Role: "admin"},
+		{Username: "editor.alice", Role: "editor"},
+		{Username: "viewer.bob", Role: "viewer"},
+	}, http.HandlerFunc(h.Handle)))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, lib, lm
 }
 
 
+
+func postAs(t *testing.T, url, body, user string) (int, map[string]any) {
+	t.Helper()
+	req, err := http.NewRequest("POST", url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if user != "" {
+		req.Header.Set(auth.DevUserHeader, user)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
 
 func post(t *testing.T, url, body string) (int, map[string]any) {
 	t.Helper()
@@ -126,8 +155,8 @@ func TestLockAcquireTwoUsers(t *testing.T) {
 	if code2 != http.StatusOK {
 		t.Fatalf("renewal: code=%d", code2)
 	}
-	// force release
-	code, out = post(t, srv.URL+"/api/documents/"+id+"/lock/force_unlock", `{}`)
+	// force release as admin
+	code, out = postAs(t, srv.URL+"/api/documents/"+id+"/lock/force_unlock", `{}`, "admin.cara")
 	if code != http.StatusOK {
 		t.Fatalf("force unlock: code=%d out=%v", code, out)
 	}

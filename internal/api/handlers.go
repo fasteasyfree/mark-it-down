@@ -3,7 +3,7 @@ package api
 
 import (
 	"encoding/json"
-	"fmt"
+	"strconv"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +17,8 @@ import (
 	"github.com/mark-it-down/mark-it-down/internal/search"
 	"github.com/mark-it-down/mark-it-down/internal/versioning"
 	"net/url"
+
+	"github.com/mark-it-down/mark-it-down/internal/auth"
 )
 
 func lockManager(h *Handlers) *locks.Manager {
@@ -27,25 +29,24 @@ func lockManager(h *Handlers) *locks.Manager {
 }
 
 func actorFromRequest(r *http.Request) string {
-	// In skeleton phases there is no auth middleware; real auth injects the
-	// claim into the context.
 	if r == nil {
 		return "api"
 	}
-	if v := r.Context().Value(authClaimKey{}); v != nil {
-		if c, ok := v.(struct{ Username string }); ok && c.Username != "" {
-			return c.Username
-		}
+	if c, err := auth.ClaimsFromRequest(r); err == nil && c.Username != "" {
+		return c.Username
 	}
 	return "api"
 }
 
-// authClaimKey is the context key used by the auth middleware to inject the
-// current actor. Kept private to this package.
-type authClaimKey struct{}
-
-func fmtSprintf(format string, args ...any) string {
-	return fmt.Sprintf(format, args...)
+func roleFromRequest(r *http.Request) auth.Role {
+	if r == nil {
+		return ""
+	}
+	c, err := auth.ClaimsFromRequest(r)
+	if err != nil {
+		return ""
+	}
+	return c.Role
 }
 
 // Deps are the services handlers depend on (injected by cmd/server).
@@ -56,6 +57,8 @@ type Deps struct {
 	Meta *MetaService
 	// LockMgr is the lock manager (injected by cmd/server).
 	LockMgr *locks.Manager
+	// Accounts is the dev-mode account list used by GET /api/auth/accounts.
+	Accounts []auth.DevAccount
 }
 
 // MetaService wraps metadata load/save for a document (injected).
@@ -92,6 +95,12 @@ func (h *Handlers) Handle(w http.ResponseWriter, r *http.Request) {
 	// /api/search
 	if parts[0] == "search" {
 		h.handleSearch(w, r)
+		return
+	}
+
+	// /api/auth/...
+	if parts[0] == "auth" {
+		h.handleAuth(w, r, parts)
 		return
 	}
 
@@ -161,11 +170,6 @@ func (h *Handlers) handleDocuments(w http.ResponseWriter, r *http.Request, parts
 		h.handleTemp(w, r, id, parts)
 		return
 	}
-	// /api/documents/{id}/temp/download
-	if len(parts) >= 3 && parts[2] == "temp" && r.Method == http.MethodGet {
-		h.handleTemp(w, r, id, parts)
-		return
-	}
 	// /api/documents/{id}/images/...
 	if parts[2] == "images" {
 		h.handleImages(w, r, id, parts)
@@ -214,6 +218,7 @@ func (h *Handlers) searchableDocs() []search.Doc {
 			Tags:       meta.Tags,
 			CreatedAt:  meta.CreatedAt.Format(time.RFC3339),
 			UpdatedAt:  meta.UpdatedAt.Format(time.RFC3339),
+			UpdatedBy:  meta.UpdatedBy,
 			Body:       body,
 			FirstPara:  firstParagraph(body),
 			ImageDescs: descs,
@@ -270,19 +275,14 @@ func (h *Handlers) filteredDocuments(q url.Values) []map[string]any {
 	}
 	docs := make([]map[string]any, 0, len(matching))
 	for _, d := range matching {
-		meta, err := h.metaFor(d.ID)
-		if err != nil {
-			docs = append(docs, map[string]any{"id": d.ID, "title": d.Title, "status": d.Status, "tags": d.Tags})
-			continue
-		}
 		docs = append(docs, map[string]any{
 			"id":        d.ID,
-			"title":     meta.Title,
-			"tags":      meta.Tags,
-			"status":    meta.Status,
-			"createdAt": meta.CreatedAt,
-			"updatedAt": meta.UpdatedAt,
-			"updatedBy": meta.UpdatedBy,
+			"title":     d.Title,
+			"tags":      d.Tags,
+			"status":    d.Status,
+			"createdAt": d.CreatedAt,
+			"updatedAt": d.UpdatedAt,
+			"updatedBy": d.UpdatedBy,
 		})
 	}
 	return docs
@@ -357,6 +357,21 @@ func (h *Handlers) getDocument(w http.ResponseWriter, r *http.Request, id string
 		"status": meta.Status,
 		"body":   content,
 		"temp":   tempExists,
+	}
+	if tempExists {
+		if info, found, err := library.TempInfo(h.Library.Root, id); err == nil && found && info != nil {
+			if info.User != "" {
+				doc["tempUser"] = info.User
+			}
+			if !info.LastUpdatedAt.IsZero() {
+				doc["tempLastUpdatedAt"] = info.LastUpdatedAt
+			}
+		}
+	}
+	if meta != nil && !meta.UpdatedAt.IsZero() {
+		doc["createdAt"] = meta.CreatedAt
+		doc["updatedAt"] = meta.UpdatedAt
+		doc["updatedBy"] = meta.UpdatedBy
 	}
 	if meta != nil && meta.LockedBy != "" {
 		doc["lockedBy"] = meta.LockedBy
@@ -564,6 +579,22 @@ func (h *Handlers) restoreVersion(w http.ResponseWriter, r *http.Request, id, ts
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "version": newTs})
 }
 
+func (h *Handlers) handleAuth(w http.ResponseWriter, r *http.Request, parts []string) {
+	// GET /api/auth/accounts — dev-mode account list for the user switcher.
+	if len(parts) == 2 && parts[1] == "accounts" && r.Method == http.MethodGet {
+		accts := make([]map[string]string, 0, len(h.Deps.Accounts))
+		for _, a := range h.Deps.Accounts {
+			if a.Username == "" {
+				continue
+			}
+			accts = append(accts, map[string]string{"username": a.Username, "role": string(a.Role)})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"accounts": accts})
+		return
+	}
+	writeError(w, http.StatusNotFound, "unknown auth endpoint")
+}
+
 func (h *Handlers) handleSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
 	docs := h.filteredDocuments(r.URL.Query())
@@ -591,19 +622,6 @@ func (h *Handlers) metaFor(id string) (*metadata.Meta, error) {
 		return nil, err
 	}
 	return metadata.Load(folder, h.Meta.PreApprovedTags, h.Meta.TagsPolicy)
-}
-
-func filepathJoin(elements ...string) string {
-	return filepath.Join(elements...)
-}
-
-func containsString(list []string, s string) bool {
-	for _, x := range list {
-		if strings.EqualFold(x, s) {
-			return true
-		}
-	}
-	return false
 }
 
 // handleTemp handles /api/documents/{id}/temp[/download]
@@ -645,7 +663,7 @@ func (h *Handlers) handleTemp(w http.ResponseWriter, r *http.Request, id string,
 			}
 			w.Header().Set("Content-Type", "text/markdown")
 			w.Header().Set("Content-Disposition", "attachment; filename=\"temp-"+id+".md\"")
-			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(content)))
+			w.Header().Set("Content-Length", strconv.Itoa(len(content)))
 			w.WriteHeader(http.StatusOK)
 			w.Write([]byte(content))
 			return

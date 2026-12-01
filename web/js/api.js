@@ -2,10 +2,13 @@
 // All methods reject with Error — callers must handle errors in-page (no popups).
 const Api = {
   async request(path, options = {}) {
-    const res = await fetch(path, {
-      headers: options.json ? { 'Content-Type': 'application/json' } : {},
-      ...options,
-    });
+    const headers = { ...(options.json ? { 'Content-Type': 'application/json' } : {}) };
+    if (window.UserSwitcher && typeof window.UserSwitcher.currentUser === 'function') {
+      const user = window.UserSwitcher.currentUser();
+      if (user) headers['X-Dev-User'] = user;
+    }
+    if (options.headers) Object.assign(headers, options.headers);
+    const res = await fetch(path, { ...options, headers });
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = { message: text }; }
@@ -48,7 +51,7 @@ const Api = {
   // Scratch files (spec §5.2)
   putTemp(id, content, user) {
     return this.request(`/api/documents/${id}/temp`, {
-      method: 'PUT', json: true, body: JSON.stringify({ content, user }),
+      method: 'PUT', json: true, body: JSON.stringify({ content, user: user || (window.UserSwitcher ? window.UserSwitcher.currentUser() : null) || 'api' }),
     });
   },
   getTemp(id) {
@@ -62,9 +65,18 @@ const Api = {
   history(id) {
     return this.request(`/api/documents/${id}/history`, { json: true });
   },
+  getVersion(id, ts) {
+    return this.request(`/api/documents/${id}/history/${encodeURIComponent(ts)}`, { json: true });
+  },
   restoreVersion(id, ts, comment) {
     return this.request(`/api/documents/${id}/history/${ts}/restore`, {
       method: 'POST', json: true, body: JSON.stringify({ comment }),
+    });
+  },
+
+  forceUnlock(id) {
+    return this.request(`/api/documents/${id}/lock/force_unlock`, {
+      method: 'POST', json: true, body: '{}',
     });
   },
 

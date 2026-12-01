@@ -27,7 +27,7 @@ type VersionRecord struct {
 	Comment   string `json:"comment"`
 }
 
-var snapRe = regexp.MustCompile(`^([0-9]{8}-[0-9]{6})(-[0-9]+)?\.md$`)
+var snapRe = regexp.MustCompile(`^([0-9]{8}-[0-9]{6}(?:-[0-9]+)?)\.md$`)
 
 // Commit writes a new version snapshot (history/<ts>.md) and record
 // (history/<ts>.json). The comment is required (spec §5.1).
@@ -79,7 +79,7 @@ func Snapshots(historyDir string) ([]string, error) {
 		if e.IsDir() {
 			continue
 		}
-		if m := snapRe.FindStringSubmatch(e.Name()); m != nil && strings.HasSuffix(e.Name(), ".md") {
+		if m := snapRe.FindStringSubmatch(e.Name()); m != nil {
 			out = append(out, m[1])
 		}
 	}

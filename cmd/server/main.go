@@ -4,10 +4,9 @@ package main
 
 import (
 	"flag"
-	"fmt"
 	"log"
+	"net"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/mark-it-down/mark-it-down/internal/api"
@@ -30,17 +29,9 @@ func main() {
 
 	// Dev mode safety check (spec §9)
 	if cfg.AuthMode == config.AuthModeDev {
-		// host derivation: listenAddr is "host:port"; extract host
-		host := cfg.ListenAddr
-		if i := len(host) - 1; i >= 0 {
-			// scan for last ':' to separate host and port
-			for i >= 0 {
-				if host[i] == ':' {
-					host = host[:i]
-					break
-				}
-				i--
-			}
+		host, _, err := net.SplitHostPort(cfg.ListenAddr)
+		if err != nil {
+			host = cfg.ListenAddr // no port; use the string as-is
 		}
 		if err := auth.EnsureDevMode(host); err != nil {
 			log.Fatalf("dev mode refused: %v", err)
@@ -59,10 +50,15 @@ func main() {
 		TagsPolicy:      string(cfg.TagsPolicy()),
 	}
 
+	accounts := make([]auth.DevAccount, 0, len(cfg.DevTestAccounts))
+	for _, a := range cfg.DevTestAccounts {
+		accounts = append(accounts, auth.DevAccount{Username: a.Username, Role: auth.Role(a.Role)})
+	}
 	deps := api.Deps{
-		Library: lib,
-		Meta:    metaSvc,
-		LockMgr: lockMgr,
+		Library:  lib,
+		Meta:     metaSvc,
+		LockMgr:  lockMgr,
+		Accounts: accounts,
 	}
 	handlers := api.NewHandlers(deps)
 
@@ -88,11 +84,12 @@ func main() {
 	runner.Start()
 	defer runner.Stop()
 
-	srv := api.New(cfg.WebRoot, http.HandlerFunc(handlers.Handle))
+	var apiHandler http.Handler = http.HandlerFunc(handlers.Handle)
+	if cfg.AuthMode == config.AuthModeDev {
+		apiHandler = auth.DevMiddleware(accounts, apiHandler)
+	}
+	srv := api.New(cfg.WebRoot, apiHandler)
 
 	log.Printf("mark-it-down listening on %s (web: %s, library: %s)", cfg.ListenAddr, cfg.WebRoot, lib.Root)
 	log.Fatal(http.ListenAndServe(cfg.ListenAddr, srv.Handler()))
 }
-
-var _ = os.Args
-var _ = fmt.Sprintf
