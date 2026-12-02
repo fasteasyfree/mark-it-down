@@ -88,6 +88,7 @@
     idleWarned: false,      // idle warning shown (cooldown)
     lastActivityAt: null,   // last editor/user activity (idle detection)
     confirmWindowMs: 30000, // confirm-prompt window (seconds -> ms), server-configured
+    pendingScratch: null,   // scratch content loaded during loadDocument (not yet displayed)
   };
 
   // ---------- helpers ----------
@@ -174,12 +175,22 @@
     // scratch version — not current.md — so in-progress edits survive
     // navigation away and back.
     state.inScratch = false;
+    state.pendingScratch = null;
     if (mine && state.temp) {
       try {
         const scratch = await Api.getTemp(state.currentId);
         if (scratch && typeof scratch.content === 'string' && scratch.content !== '') {
           state.body = scratch.content;
           state.inScratch = true;
+        }
+      } catch (_) { /* fall back to current.md */ }
+    } else if (!mine && state.temp) {
+      // Not holding the checkout — decide the scratch fate below (after the
+      // editor is ready): restore-on-unlock or download+purge prompt.
+      try {
+        const scratch = await Api.getTemp(state.currentId);
+        if (scratch && typeof scratch.content === 'string' && scratch.content !== '') {
+          state.pendingScratch = scratch.content;
         }
       } catch (_) { /* fall back to current.md */ }
     }
@@ -228,9 +239,93 @@
     Editor.setValue(state.body);
 
     renderTags();
+
+    // Scratch handling when the user is NOT holding the checkout: restore the
+    // scratch (auto-checkout) when it is newer than the committed document,
+    // otherwise prompt to download + purge it.
+    const scratchPending = state.pendingScratch;
+    state.pendingScratch = null;
+    const mineAtLoad = !!doc.lockedBy && !!currentUserName() && doc.lockedBy.toLowerCase() === currentUserName().toLowerCase();
+    if (!mineAtLoad && state.temp && scratchPending) {
+      const meta = scratchMeta();
+      const otherLocked = someoneElseLocked();
+      if (!meta.scratchMine) {
+        // Scratch belongs to someone else — leave it alone, view read-only.
+        applyLockUI(doc.lockedBy || '');
+        updateCommitButton();
+        loadHistory();
+        return;
+      }
+      if (!otherLocked && meta.scratchNewer) {
+        await autoRestoreScratch(scratchPending, meta, otherLocked);
+        loadHistory();
+        return;
+      }
+      applyLockUI(doc.lockedBy || '');
+      updateCommitButton();
+      loadHistory();
+      showScratchPrompt(otherLocked, meta);
+      return;
+    }
     applyLockUI(doc.lockedBy || '');
     updateCommitButton();
     loadHistory();
+  }
+
+  // Auto-checkout after restoring the scratch version: re-acquire the
+  // checkout and load the scratch into the editor.
+  async function autoRestoreScratch(scratch, meta, otherLocked) {
+    try {
+      await Api.acquireLock(state.currentId);
+    } catch (err) {
+      showBanner('Could not restore the checkout: ' + err.message + ' — your scratch version is still saved.', 'warn');
+      applyLockUI(state.lockedBy || '');
+      showScratchPrompt(otherLocked, meta);
+      return;
+    }
+    state.lockedBy = currentUserName();
+    state.isEditing = true;
+    state.sessionAt = Date.now();
+    state.sessionUpdatedAt = state.updatedAt;
+    state.lastActivityAt = Date.now();
+    state.editingLost = false;
+    state.idleWarned = false;
+    state.body = scratch;
+    state.inScratch = true;
+    state.savedBody = state.body;
+    state.dirty = false;
+    Editor.setValue(state.body);
+    applyLockUI(state.lockedBy);
+    updateCommitButton();
+    showBanner('Your document was restored from your scratch version.', 'info');
+  }
+
+  // Prompt (overlay) to download the scratch version and purge it.
+  function showScratchPrompt(otherLocked, meta) {
+    forceUnlockMode = 'scratch';
+    const stale = meta && !meta.scratchNewer;
+    const reason = otherLocked
+      ? 'Someone else has the document checked out.'
+      : stale
+        ? 'Your scratch version is older than the committed document.'
+        : 'Your scratch version is still saved.';
+    showForceUnlockOverlay({
+      eyebrow: 'Scratch saved',
+      title: 'Your changes are still in the scratch version',
+      text: reason + ' Download a markdown copy of your scratch version to keep it. The scratch file will then be purged.',
+      buttons: [{
+        label: 'Download scratch & purge',
+        primary: true,
+        onClick: async () => {
+          hideForceUnlockOverlay();
+          await downloadScratchAndPurge();
+        },
+      }, {
+        label: 'View current document',
+        primary: false,
+        onClick: () => hideForceUnlockOverlay(),
+      }],
+    });
   }
 
   function formatDate(s) {
@@ -329,6 +424,27 @@
     return window.UserSwitcher.currentUser() || '';
   }
 
+  // Metadata-based scratch facts used to decide restore/prompt behavior.
+  // Uses the document's updatedAt (when current.md was last updated) and the
+  // scratch's lastUpdatedAt (when the temp file was last updated).
+  function scratchMeta() {
+    const me = currentUserName();
+    const scratchExists = !!state.temp;
+    // 'api' means unknown/legacy attribution (scratches written before the
+    // user was recorded); treat those as mine so in-progress edits aren't
+    // silently abandoned.
+    const scratchMine = scratchExists &&
+      (!state.tempUser || String(state.tempUser).toLowerCase() === (me || '').toLowerCase() || String(state.tempUser).toLowerCase() === 'api');
+    const scratchNewer = scratchExists && !!state.tempLastUpdatedAt && !!state.updatedAt &&
+      new Date(state.tempLastUpdatedAt).getTime() > new Date(state.updatedAt).getTime();
+    return { scratchExists, scratchMine, scratchNewer };
+  }
+
+  function someoneElseLocked() {
+    const me = currentUserName();
+    return !!state.lockedBy && !!me && state.lockedBy.toLowerCase() !== me.toLowerCase();
+  }
+
   // lockedBy is the authoritative owner (server-reported). The three modes:
   //  - server says we hold it (lockedBy == current user) → mine
   //  - server says someone else holds it → other
@@ -393,6 +509,7 @@
     cancelReleaseArm();
     try {
       await Api.acquireLock(state.currentId);
+      state.lockedBy = currentUserName();
       renderMineUI();
       state.sessionAt = Date.now();
       state.sessionUpdatedAt = state.updatedAt;
@@ -487,7 +604,7 @@
   async function saveScratch() {
     if (!state.currentId || !state.isEditing) return;
     try {
-      await Api.putTemp(state.currentId, state.body, 'api');
+      await Api.putTemp(state.currentId, state.body, currentUserName());
       state.dirty = false;
       state.savedBody = state.body;
       if (releaseArmed && els.releaseWarning && !els.releaseWarning.hidden) {
@@ -699,19 +816,23 @@
   });
 
   // ---------- download ----------
+  function triggerBlobDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
   async function doDownload(format) {
     if (!state.currentId) return;
     if (els.btnDownload) els.btnDownload.disabled = true;
     try {
       const res = await Api.download(state.currentId, format);
-      const url = URL.createObjectURL(res.blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = res.filename || (format === 'html' ? `${state.currentId}.html` : `${state.currentId}.md`);
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      triggerBlobDownload(res.blob, res.filename || (format === 'html' ? `${state.currentId}.html` : `${state.currentId}.md`));
       const note = format === 'md'
         ? 'Markdown downloaded (zip when the document has images).'
         : 'HTML downloaded.';
@@ -720,6 +841,26 @@
       showBanner('Download failed: ' + err.message, 'warn');
     } finally {
       if (els.btnDownload) els.btnDownload.disabled = false;
+    }
+  }
+
+  // Download the scratch version, then purge it. Used when the scratch is
+  // stale or someone else holds the document.
+  async function downloadScratchAndPurge() {
+    if (!state.currentId) return;
+    try {
+      const res = await Api.downloadTemp(state.currentId);
+      triggerBlobDownload(res.blob, res.filename || `temp-${state.currentId}.md`);
+      await Api.purgeTemp(state.currentId);
+      state.temp = false;
+      state.tempUser = '';
+      state.tempLastUpdatedAt = '';
+      state.inScratch = false;
+      showBanner('Scratch version downloaded and purged.', 'info');
+      // re-render the committed document (editor may currently show scratch)
+      await loadDocument(state.currentId);
+    } catch (err) {
+      showBanner('Scratch download failed: ' + err.message, 'warn');
     }
   }
 
@@ -825,36 +966,62 @@
     if (state.editingLost) return; // already surfaced
     state.editingLost = true;
     forceUnlockMode = 'expired';
-    const changed = state.sessionUpdatedAt && state.updatedAt && state.sessionUpdatedAt !== state.updatedAt;
+    const me = currentUserName();
+    const meta = scratchMeta();
+    const otherLocked = someoneElseLocked();
     const buttons = [];
-    if (!changed) {
-      buttons.push({
-        label: 'Resume editing',
-        primary: true,
-        onClick: () => {
-          hideForceUnlockOverlay();
-          resumeEditing();
-        },
-      });
+    let text;
+    if (meta.scratchMine) {
+      // Scratch exists — honor the metadata ages + lock state.
+      if (!otherLocked && meta.scratchNewer) {
+        // Nobody re-checked-out and the scratch is newer: resume editing.
+        text = 'Your changes were saved to the scratch version. Nobody else has updated the document — you can check out and continue editing.';
+        buttons.push({
+          label: 'Resume editing',
+          primary: true,
+          onClick: () => {
+            hideForceUnlockOverlay();
+            resumeEditing();
+          },
+        });
+      } else {
+        // Someone else checked out (or the scratch is stale): keep my changes.
+        text = 'Your changes were saved to the scratch version. ' + (otherLocked
+          ? 'Someone else has the document checked out — download a markdown copy of your changes. They will be purged after download.'
+          : 'Your scratch version is older than the committed document — download a markdown copy of your changes. They will be purged after download.');
+        buttons.push({
+          label: 'Download my changes & purge scratch',
+          primary: true,
+          onClick: async () => {
+            hideForceUnlockOverlay();
+            await downloadScratchAndPurge();
+          },
+        });
+      }
     } else {
+      // No scratch to keep — fall back to the committed document.
+      text = 'Your changes were saved to the scratch version. ' + (otherLocked
+        ? 'The document was updated by someone else while you were away.'
+        : 'No one else has updated the document.');
       buttons.push({
-        label: 'Download current document',
+        label: otherLocked ? 'Download current document' : 'Resume editing',
         primary: true,
         onClick: () => {
           hideForceUnlockOverlay();
-          doDownload('md');
+          if (otherLocked) doDownload('md');
+          else resumeEditing();
         },
       });
     }
     buttons.push({
-      label: changed ? 'View current document' : 'View current document instead',
+      label: 'View current document',
       primary: false,
       onClick: () => hideForceUnlockOverlay(),
     });
     showForceUnlockOverlay({
       eyebrow: 'Checkout lost',
       title: 'You have been forcefully unlocked',
-      text: 'Your changes were saved to the scratch version. ' + (changed ? 'The document was updated while you were away.' : 'No one else has updated the document.'),
+      text,
       buttons,
     });
   }
@@ -870,6 +1037,7 @@
       await loadDocument(state.currentId);
       return;
     }
+    state.lockedBy = currentUserName();
     state.sessionAt = Date.now();
     state.sessionUpdatedAt = state.updatedAt;
     state.editingLost = false;
@@ -1122,6 +1290,13 @@
     els.tagInput.disabled = !state.isEditing;
     els.tagAdd.disabled = !state.isEditing;
     els.titleInput.readOnly = !state.isEditing;
+    // Delete is destructive — only enabled while we hold the checkout.
+    els.btnDelete.disabled = !state.isEditing;
+    if (!state.isEditing) {
+      // reset any armed confirm state
+      els.btnDeleteConfirm.hidden = true;
+      els.btnDelete.hidden = false;
+    }
     setEditingClass();
   };
 })();

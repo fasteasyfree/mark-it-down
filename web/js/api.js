@@ -33,6 +33,25 @@ const Api = {
     });
   },
 
+  // Download the scratch (temp) version of a document. Returns { blob, filename }.
+  async downloadTemp(id) {
+    const headers = {};
+    if (window.UserSwitcher && typeof window.UserSwitcher.currentUser === 'function') {
+      const user = window.UserSwitcher.currentUser();
+      if (user) headers['X-Dev-User'] = user;
+    }
+    const res = await fetch(`/api/documents/${encodeURIComponent(id)}/temp/download`, { headers });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try { const data = await res.json(); msg = data?.error || data?.message || msg; } catch (_) {}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const cd = res.headers.get('Content-Disposition') || '';
+    const m = cd.match(/filename="?([^";]+)"?/);
+    return { blob, filename: m ? m[1] : `temp-${id}.md` };
+  },
+
   // Download a document in the requested format. Returns a Promise that
   // resolves to { blob, filename } so the caller can save/trigger the save.
   async download(id, format) {
