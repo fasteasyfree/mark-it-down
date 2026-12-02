@@ -25,10 +25,10 @@
     <a class="brand" href="/"><img class="brand-logo" src="/logo.png" alt="Mark It Down logo"> Mark It Down</a>
     <nav class="header-nav">
       <a class="btn btn-ghost" href="/">← All documents</a>
-      <button id="btn-sidebar" class="btn btn-ghost sidebar-toggle" type="button" aria-expanded="false" aria-controls="doc-side">☰ Management</button>
-      <button id="theme-toggle" class="btn btn-ghost theme-toggle" type="button" aria-label="Switch to light mode" title="Switch to light mode"><i class="fa-solid fa-sun" aria-hidden="true"></i></button>
       <select id="user-switcher" class="user-switcher" aria-label="Switch dev user"></select>
       <span id="user-role-chip" class="chip chip-role" hidden></span>
+      <button id="theme-toggle" class="btn btn-ghost theme-toggle" type="button" aria-label="Switch to light mode" title="Switch to light mode"><i class="fa-solid fa-sun" aria-hidden="true"></i></button>
+      <button id="btn-sidebar" class="btn btn-primary sidebar-toggle" type="button" aria-expanded="false" aria-controls="doc-side">☰ Management</button>
     </nav>
   </header>
 
@@ -94,6 +94,11 @@
 
         </div>
 
+
+      </div>
+    </div>
+  </main>
+
         <aside id="doc-side" class="doc-side" aria-label="Document management">
           <div class="side-card">
             <h3 class="side-title">Checkout</h3>
@@ -151,9 +156,6 @@
             </div>
           </div>
         </aside>
-      </div>
-    </div>
-  </main>
 
   <div id="sidebar-scrim" class="sidebar-scrim" hidden></div>
 

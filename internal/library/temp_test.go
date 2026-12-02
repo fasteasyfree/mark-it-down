@@ -1,6 +1,7 @@
 package library
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,5 +93,27 @@ func TestReadTempMissing(t *testing.T) {
 	}
 	if content != "" {
 		t.Fatalf("content = %q", content)
+	}
+}
+
+func TestTempMetaLegacyLastUpdatedAt(t *testing.T) {
+	const legacy = `{"user":"editor.alice","lastUpdatedAt":"2026-12-01T10:00:00Z"}`
+	var meta TempMeta
+	if err := json.Unmarshal([]byte(legacy), &meta); err != nil {
+		t.Fatal(err)
+	}
+	if meta.User != "editor.alice" {
+		t.Fatalf("user = %q", meta.User)
+	}
+	if meta.UpdatedAt.IsZero() || meta.UpdatedAt.Format("2006-01-02T15:04:05Z07:00") != "2026-12-01T10:00:00Z" {
+		t.Fatalf("updatedAt = %v", meta.UpdatedAt)
+	}
+	const current = `{"user":"editor.alice","updatedAt":"2026-12-02T10:00:00Z"}`
+	meta = TempMeta{}
+	if err := json.Unmarshal([]byte(current), &meta); err != nil {
+		t.Fatal(err)
+	}
+	if meta.UpdatedAt.IsZero() || meta.UpdatedAt.Format("2006-01-02T15:04:05Z07:00") != "2026-12-02T10:00:00Z" {
+		t.Fatalf("updatedAt = %v", meta.UpdatedAt)
 	}
 }

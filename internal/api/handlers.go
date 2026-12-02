@@ -373,8 +373,8 @@ func (h *Handlers) getDocument(w http.ResponseWriter, r *http.Request, id string
 			if info.User != "" {
 				doc["tempUser"] = info.User
 			}
-			if !info.LastUpdatedAt.IsZero() {
-				doc["tempLastUpdatedAt"] = info.LastUpdatedAt
+			if !info.UpdatedAt.IsZero() {
+				doc["tempLastUpdatedAt"] = info.UpdatedAt
 			}
 		}
 	}

@@ -10,9 +10,30 @@ import (
 )
 
 // TempMeta is the sidecar for a scratch document (spec §5.2).
+// The JSON key is `updatedAt` (matching meta.json); legacy `lastUpdatedAt`
+// files are still read so older scratch files keep working.
 type TempMeta struct {
-	User        string    `json:"user"`
-	LastUpdatedAt time.Time `json:"lastUpdatedAt"`
+	User      string    `json:"user"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// UnmarshalJSON tolerates the legacy `lastUpdatedAt` key on disk.
+func (m *TempMeta) UnmarshalJSON(data []byte) error {
+	type raw struct {
+		User                string    `json:"user"`
+		UpdatedAt           time.Time `json:"updatedAt"`
+		LegacyLastUpdatedAt time.Time `json:"lastUpdatedAt"`
+	}
+	var r raw
+	if err := json.Unmarshal(data, &r); err != nil {
+		return err
+	}
+	m.User = r.User
+	m.UpdatedAt = r.UpdatedAt
+	if m.UpdatedAt.IsZero() {
+		m.UpdatedAt = r.LegacyLastUpdatedAt
+	}
+	return nil
 }
 
 // WriteTemp creates or updates the scratch file for the document (spec §5.2).
@@ -57,8 +78,8 @@ func WriteTemp(root, id, content, user string) (string, error) {
 		return "", fmt.Errorf("write temp: %w", err)
 	}
 	meta := TempMeta{
-		User:          user,
-		LastUpdatedAt: time.Now().UTC(),
+		User:      user,
+		UpdatedAt: time.Now().UTC(),
 	}
 	data, _ := json.MarshalIndent(meta, "", "  ")
 	if err := os.WriteFile(tempJSON, data, 0o644); err != nil {
