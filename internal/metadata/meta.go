@@ -12,6 +12,8 @@ import (
 )
 
 // Meta is the on-disk metadata sidecar (spec §2.3).
+// Status is intentionally not persisted: with no status concept, a committed
+// document is already published. The legacy field is tolerated on load.
 type Meta struct {
 	Title      string    `json:"title"`
 	Slug       string    `json:"slug"`
@@ -20,7 +22,7 @@ type Meta struct {
 	UpdatedAt  time.Time `json:"updatedAt"`
 	CreatedBy  string    `json:"createdBy"`
 	UpdatedBy  string    `json:"updatedBy"`
-	Status     string    `json:"status"`
+	Status     string    `json:"-"`
 	LockedBy   string    `json:"lockedBy,omitempty"`
 	LockedAt   *time.Time `json:"lockedAt,omitempty"`
 	LockExpiresAt *time.Time `json:"lockExpiresAt,omitempty"`
@@ -79,15 +81,6 @@ type ErrInvalid struct{ Reason string }
 
 func (e *ErrInvalid) Error() string { return "invalid meta.json: " + e.Reason }
 
-// ValidStatus reports whether a status value is in the allowed set.
-func ValidStatus(s string) bool {
-	switch s {
-	case "draft", "published":
-		return true
-	}
-	return false
-}
-
 // New creates a fresh valid meta for a new document, stamping createdAt/updatedAt.
 func New(slug, title, createdBy string) *Meta {
 	now := time.Now().UTC()
@@ -99,7 +92,6 @@ func New(slug, title, createdBy string) *Meta {
 		UpdatedAt: now,
 		CreatedBy: createdBy,
 		UpdatedBy: createdBy,
-		Status:    "draft",
 	}
 }
 
@@ -111,9 +103,6 @@ func (m *Meta) Validate(preApprovedTags []string, tagsPolicy string) error {
 	}
 	if m.Title == "" {
 		return &ErrInvalid{Reason: "title required"}
-	}
-	if !ValidStatus(m.Status) {
-		return &ErrInvalid{Reason: fmt.Sprintf("status %q not allowed (draft|published)", m.Status)}
 	}
 	// Tags: normalize, dedupe, validate policy.
 	seen := map[string]bool{}
@@ -186,9 +175,6 @@ func (m *Meta) ValidateNoTags() error {
 	}
 	if m.Title == "" {
 		return &ErrInvalid{Reason: "title required"}
-	}
-	if !ValidStatus(m.Status) {
-		return &ErrInvalid{Reason: fmt.Sprintf("status %q not allowed", m.Status)}
 	}
 	return nil
 }

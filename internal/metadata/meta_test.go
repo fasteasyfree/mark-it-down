@@ -12,7 +12,7 @@ func TestNewValid(t *testing.T) {
 	if err := m.Validate(nil, "open"); err != nil {
 		t.Fatal(err)
 	}
-	if m.Title != "Title" || m.Slug != "slug" || m.Status != "draft" {
+	if m.Title != "Title" || m.Slug != "slug" {
 		t.Fatalf("bad meta: %+v", m)
 	}
 	if m.CreatedAt.IsZero() || m.UpdatedAt.IsZero() {
@@ -24,14 +24,6 @@ func TestValidateMissingTitle(t *testing.T) {
 	m := New("slug", "", "u")
 	if err := m.Validate(nil, "open"); err == nil {
 		t.Fatal("expected error for empty title")
-	}
-}
-
-func TestValidateBadStatus(t *testing.T) {
-	m := New("slug", "T", "u")
-	m.Status = "bogus"
-	if err := m.Validate(nil, "open"); err == nil {
-		t.Fatal("expected error for bad status")
 	}
 }
 

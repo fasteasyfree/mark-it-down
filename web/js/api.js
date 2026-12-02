@@ -19,7 +19,6 @@ const Api = {
   listDocuments(filter = {}) {
     const qs = new URLSearchParams();
     if (filter.q) qs.set('q', filter.q);
-    if (filter.status) qs.set('status', filter.status);
     if (filter.tag) qs.set('tag', filter.tag);
     if (filter.author) qs.set('author', filter.author);
     if (filter.from) qs.set('from', filter.from);
@@ -33,12 +32,34 @@ const Api = {
       method: 'POST', json: true, body: JSON.stringify(payload),
     });
   },
+
+  // Download a document in the requested format. Returns a Promise that
+  // resolves to { blob, filename } so the caller can save/trigger the save.
+  async download(id, format) {
+    const headers = {};
+    if (window.UserSwitcher && typeof window.UserSwitcher.currentUser === 'function') {
+      const user = window.UserSwitcher.currentUser();
+      if (user) headers['X-Dev-User'] = user;
+    }
+    const res = await fetch(`/api/documents/${encodeURIComponent(id)}/download?format=${encodeURIComponent(format)}`, { headers });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try { const data = await res.json(); msg = data?.error || data?.message || msg; } catch (_) {}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    // The Content-Disposition header carries the filename.
+    const cd = res.headers.get('Content-Disposition') || '';
+    const m = cd.match(/filename="?([^";]+)"?/);
+    const filename = m ? m[1] : `${id}.${format === 'html' ? 'html' : 'md'}`;
+    return { blob, filename };
+  },
   updateDocument(id, payload) {
     return this.request(`/api/documents/${id}`, {
       method: 'PUT', json: true, body: JSON.stringify(payload),
     });
   },
-  // Metadata-only edits (title/status/tags) — no version snapshot, no comment required
+  // Metadata-only edits (title/tags) — no version snapshot, no comment required
   updateMeta(id, payload) {
     return this.request(`/api/documents/${id}`, {
       method: 'PATCH', json: true, body: JSON.stringify(payload),
@@ -88,6 +109,18 @@ const Api = {
   },
   releaseLock(id) {
     return this.request(`/api/documents/${id}/lock/unlock`, {
+      method: 'POST', json: true, body: '{}',
+    });
+  },
+
+  // Server-side lock configuration (TTL + confirm-prompt window)
+  getLockConfig() {
+    return this.request('/api/config/locks', { json: true });
+  },
+
+  // Renew the lock expiry (user still needs to edit)
+  confirmLock(id) {
+    return this.request(`/api/documents/${id}/lock/confirm`, {
       method: 'POST', json: true, body: '{}',
     });
   },

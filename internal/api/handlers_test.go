@@ -90,7 +90,7 @@ func TestDocumentsFlow(t *testing.T) {
 	srv, _, _ := newTestServer(t)
 
 	// create
-	code, out := post(t, srv.URL+"/api/documents", `{"id":"first-doc","title":"First","content":"# Hi","tags":["a"],"status":"draft"}`)
+	code, out := post(t, srv.URL+"/api/documents", `{"id":"first-doc","title":"First","content":"# Hi","tags":["a"]}`)
 	if code != http.StatusCreated {
 		t.Fatalf("create: code=%d out=%v", code, out)
 	}
@@ -196,14 +196,14 @@ var _ = bytes.NewReader
 func TestPatchMetaUpdatesWithoutVersion(t *testing.T) {
 	srv, lib, _ := newTestServer(t)
 
-	post(t, srv.URL+"/api/documents", `{"id":"patch-doc","title":"Original","content":"# Hi","status":"draft"}`)
+	post(t, srv.URL+"/api/documents", `{"id":"patch-doc","title":"Original","content":"# Hi"}`)
 
 	// snapshot count before
 	_, before := http.Get(srv.URL + "/api/documents/patch-doc/history") // warm-up
 	_ = before
 
-	// PATCH title + tags + status
-	req, _ := http.NewRequest(http.MethodPatch, srv.URL+"/api/documents/patch-doc", strings.NewReader(`{"title":"Renamed","tags":["one","two"],"status":"published"}`))
+	// PATCH title + tags
+	req, _ := http.NewRequest(http.MethodPatch, srv.URL+"/api/documents/patch-doc", strings.NewReader(`{"title":"Renamed","tags":["one","two"]}`))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -218,10 +218,6 @@ func TestPatchMetaUpdatesWithoutVersion(t *testing.T) {
 	if out["title"] != "Renamed" {
 		t.Fatalf("title = %v", out["title"])
 	}
-	if out["status"] != "published" {
-		t.Fatalf("status = %v", out["status"])
-	}
-
 	// history must NOT have gained an entry (metadata-only — no version snapshot)
 	_, before2 := get(t, srv.URL+"/api/documents/patch-doc/history")
 	_ = before2
@@ -237,7 +233,7 @@ func TestPatchMetaUpdatesWithoutVersion(t *testing.T) {
 
 	// meta reflects new values
 	_, doc := get(t, srv.URL+"/api/documents/patch-doc")
-	if doc["title"] != "Renamed" || doc["status"] != "published" {
+	if doc["title"] != "Renamed" {
 		t.Fatalf("doc = %v", doc)
 	}
 	tags := doc["tags"].([]any)
@@ -249,7 +245,7 @@ func TestPatchMetaUpdatesWithoutVersion(t *testing.T) {
 
 func TestPatchMetaRejectsEmptyPayload(t *testing.T) {
 	srv, _, _ := newTestServer(t)
-	post(t, srv.URL+"/api/documents", `{"id":"patch-empty","title":"T","content":"# Hi","status":"draft"}`)
+	post(t, srv.URL+"/api/documents", `{"id":"patch-empty","title":"T","content":"# Hi"}`)
 	req, _ := http.NewRequest(http.MethodPatch, srv.URL+"/api/documents/patch-empty", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)

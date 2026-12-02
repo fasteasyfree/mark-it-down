@@ -119,6 +119,13 @@ func (m *Manager) Confirm(docID, user string) (*Lock, error) {
 	return lock, nil
 }
 
+// TTL returns the configured lock lifetime.
+func (m *Manager) TTL() time.Duration { return m.ttl }
+
+// ConfirmWindow returns the configured confirm-prompt window (how long
+// before expiry the user is prompted to confirm they still need the lock).
+func (m *Manager) ConfirmWindow() time.Duration { return m.confirmWindow }
+
 // IsExpired reports whether a lock is past its expiry.
 func (m *Manager) IsExpired(docID string) bool {
 	m.mu.Lock()

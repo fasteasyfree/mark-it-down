@@ -38,13 +38,6 @@
             <span class="field-label">ID <small>(slug)</small></span>
             <input id="new-id" name="id" type="text" required maxlength="80" placeholder="auto-derived from title">
           </label>
-          <label class="field">
-            <span class="field-label">Status</span>
-            <select id="new-status" name="status">
-              <option value="draft">Draft</option>
-              <option value="published">Published</option>
-            </select>
-          </label>
           <button type="submit" class="btn btn-primary">Create document</button>
         </form>
       </div>
@@ -59,7 +52,6 @@
             <div class="doc-head-row">
               <input id="doc-title-input" class="doc-title-input" type="text" placeholder="Document title" maxlength="200">
               <span class="doc-head-badges">
-                <span id="status-chip" class="chip chip-status"></span>
                 <span id="lock-chip" class="chip" hidden></span>
               </span>
             </div>
@@ -100,14 +92,20 @@
               <button id="btn-force-unlock" class="btn btn-outline btn-sm" hidden>Force unlock (admin)</button>
             </div>
             <p class="muted-sm">Editing, scratch-save, commits, tags, history restores and delete all require a checkout.</p>
+            <p id="release-warning" class="release-warning" hidden></p>
           </div>
 
           <div class="side-card">
-            <h3 class="side-title">Status</h3>
-            <select id="status-select" class="field-select" aria-label="Document status">
-              <option value="draft">Draft</option>
-              <option value="published">Published</option>
-            </select>
+            <h3 class="side-title">Download</h3>
+            <p class="muted-sm">Download the committed document (any state).</p>
+            <div class="download-row">
+              <select id="download-format" class="field-select" aria-label="Download format">
+                <option value="md">Markdown (.md)</option>
+                <option value="html">HTML (.html)</option>
+              </select>
+              <button id="btn-download" type="button" class="btn btn-outline btn-sm">Download</button>
+            </div>
+            <p id="download-note" class="muted-sm"></p>
           </div>
 
           <div class="side-card">
@@ -152,6 +150,16 @@
       </div>
     </div>
   </main>
+
+  <div id="force-unlock-overlay" class="force-unlock-overlay" hidden role="alertdialog" aria-modal="true" aria-labelledby="force-unlock-title">
+    <div class="force-unlock-card">
+      <p id="force-unlock-eyebrow" class="force-unlock-eyebrow">Checkout lost</p>
+      <h2 id="force-unlock-title" class="force-unlock-title"></h2>
+      <p id="force-unlock-text" class="force-unlock-text"></p>
+      <div id="force-unlock-actions" class="force-unlock-actions"></div>
+      <p class="force-unlock-dismiss">Press Enter or click anywhere to continue</p>
+    </div>
+  </div>
 
   <script src="/js/api.js"></script>
   <script src="/js/user.js"></script>

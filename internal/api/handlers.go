@@ -3,12 +3,15 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/mark-it-down/mark-it-down/internal/export"
 
 	"github.com/mark-it-down/mark-it-down/internal/images"
 	"github.com/mark-it-down/mark-it-down/internal/library"
@@ -98,6 +101,16 @@ func (h *Handlers) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// /api/config/locks
+	if parts[0] == "config" && len(parts) == 2 && parts[1] == "locks" && r.Method == http.MethodGet {
+		m := lockManager(h)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ttlSeconds":          int(m.TTL().Seconds()),
+			"confirmWindowSeconds": int(m.ConfirmWindow().Seconds()),
+		})
+		return
+	}
+
 	// /api/auth/...
 	if parts[0] == "auth" {
 		h.handleAuth(w, r, parts)
@@ -175,6 +188,11 @@ func (h *Handlers) handleDocuments(w http.ResponseWriter, r *http.Request, parts
 		h.handleImages(w, r, id, parts)
 		return
 	}
+	// /api/documents/{id}/download?format=md|html
+	if parts[2] == "download" {
+		h.handleDownload(w, r, id)
+		return
+	}
 	writeError(w, http.StatusNotFound, "unknown endpoint")
 }
 
@@ -213,7 +231,6 @@ func (h *Handlers) searchableDocs() []search.Doc {
 		docs = append(docs, search.Doc{
 			ID:         id,
 			Title:      meta.Title,
-			Status:     meta.Status,
 			Authors:    []string{meta.CreatedBy, meta.UpdatedBy},
 			Tags:       meta.Tags,
 			CreatedAt:  meta.CreatedAt.Format(time.RFC3339),
@@ -252,7 +269,6 @@ func (h *Handlers) filteredDocuments(q url.Values) []map[string]any {
 	src := h.searchableDocs()
 	filters := search.Filters{
 		Tag:    q.Get("tag"),
-		Status: q.Get("status"),
 		Author: q.Get("author"),
 		After:  q.Get("from"),
 		Before: q.Get("to"),
@@ -279,7 +295,6 @@ func (h *Handlers) filteredDocuments(q url.Values) []map[string]any {
 			"id":        d.ID,
 			"title":     d.Title,
 			"tags":      d.Tags,
-			"status":    d.Status,
 			"createdAt": d.CreatedAt,
 			"updatedAt": d.UpdatedAt,
 			"updatedBy": d.UpdatedBy,
@@ -299,7 +314,6 @@ func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
 		Title   string   `json:"title"`
 		Content string   `json:"content"`
 		Tags    []string `json:"tags"`
-		Status  string   `json:"status"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
@@ -318,9 +332,6 @@ func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
 	folder, _ := library.ResolveExisting(h.Library.Root, id)
 	meta := metadata.New(id, body.Title, "api")
 	meta.Tags = body.Tags
-	if body.Status != "" {
-		meta.Status = body.Status
-	}
 	if err := meta.Validate(h.Meta.PreApprovedTags, h.Meta.TagsPolicy); err != nil {
 		// Revert the create on invalid meta
 		h.Library.Delete(id)
@@ -351,12 +362,11 @@ func (h *Handlers) getDocument(w http.ResponseWriter, r *http.Request, id string
 		tempExists = hastemp
 	}
 	doc := map[string]any{
-		"id":     id,
-		"title":  meta.Title,
-		"tags":   meta.Tags,
-		"status": meta.Status,
-		"body":   content,
-		"temp":   tempExists,
+		"id":    id,
+		"title": meta.Title,
+		"tags":  meta.Tags,
+		"body":  content,
+		"temp":  tempExists,
 	}
 	if tempExists {
 		if info, found, err := library.TempInfo(h.Library.Root, id); err == nil && found && info != nil {
@@ -386,7 +396,6 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 		Comment string   `json:"comment"` // required for commit (spec §5.1)
 		Title   string   `json:"title"`
 		Tags    []string `json:"tags"`
-		Status  string   `json:"status"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
@@ -420,9 +429,6 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 	if body.Tags != nil {
 		meta.Tags = body.Tags
 	}
-	if body.Status != "" {
-		meta.Status = body.Status
-	}
 	meta.ApplyUpdated("api")
 	if err := meta.Validate(h.Meta.PreApprovedTags, h.Meta.TagsPolicy); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
@@ -440,16 +446,15 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 // go through PUT. Requires no comment.
 func (h *Handlers) updateMeta(w http.ResponseWriter, r *http.Request, id string) {
 	var body struct {
-		Title  string   `json:"title"`
-		Status string   `json:"status"`
-		Tags   []string `json:"tags"`
+		Title string   `json:"title"`
+		Tags  []string `json:"tags"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 		return
 	}
-	if strings.TrimSpace(body.Title) == "" && strings.TrimSpace(body.Status) == "" && body.Tags == nil {
-		writeError(w, http.StatusBadRequest, "title, status, or tags required")
+	if strings.TrimSpace(body.Title) == "" && body.Tags == nil {
+		writeError(w, http.StatusBadRequest, "title or tags required")
 		return
 	}
 	id, err := library.DocumentID(id)
@@ -469,9 +474,6 @@ func (h *Handlers) updateMeta(w http.ResponseWriter, r *http.Request, id string)
 	if strings.TrimSpace(body.Title) != "" {
 		meta.Title = strings.TrimSpace(body.Title)
 	}
-	if strings.TrimSpace(body.Status) != "" {
-		meta.Status = strings.TrimSpace(body.Status)
-	}
 	if body.Tags != nil {
 		meta.Tags = body.Tags
 	}
@@ -485,10 +487,9 @@ func (h *Handlers) updateMeta(w http.ResponseWriter, r *http.Request, id string)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id":     id,
-		"title":  meta.Title,
-		"status": meta.Status,
-		"tags":   meta.Tags,
+		"id":    id,
+		"title": meta.Title,
+		"tags":  meta.Tags,
 	})
 }
 
@@ -610,6 +611,60 @@ func (h *Handlers) handleAdmin(w http.ResponseWriter, r *http.Request, parts []s
 		return
 	}
 	writeError(w, http.StatusNotFound, "unknown admin endpoint")
+}
+
+// handleDownload serves a document as a downloadable file (spec: document export).
+// ?format=md renders the markdown (a zip archive when images are present);
+// ?format=html renders a self-contained HTML page. Both are forced
+// attachments (Content-Disposition: attachment) so the browser downloads
+// rather than displaying them.
+func (h *Handlers) handleDownload(w http.ResponseWriter, r *http.Request, id string) {
+	id, err := library.DocumentID(id)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	folder, err := library.ResolveExisting(h.Library.Root, id)
+	if err != nil {
+		writeError(w, statusFor(err), err.Error())
+		return
+	}
+	content, err := h.Library.Read(id)
+	if err != nil {
+		writeError(w, statusFor(err), err.Error())
+		return
+	}
+	meta, _ := h.metaFor(id)
+	title := ""
+	if meta != nil {
+		title = meta.Title
+	}
+	doc := export.Document{ID: id, Title: title, Body: content, Folder: folder}
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format == "" {
+		format = "md"
+	}
+	var data []byte
+	var filename, contentType string
+	switch format {
+	case "md", "markdown":
+		data, filename, contentType, err = export.Markdown(doc)
+	case "html":
+		data, filename, contentType, err = export.HTML(doc)
+	default:
+		writeError(w, http.StatusBadRequest, "unsupported format (use md or html)")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	w.Write(data)
 }
 
 // --- helpers ---

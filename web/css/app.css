@@ -280,8 +280,6 @@ body {
   border-radius: 999px;
   border: 1px solid transparent;
 }
-.chip-status.chip-draft { background: #f3f4f6; color: #374151; border-color: #d1d5db; }
-.chip-status.chip-published { background: #dcfce7; color: #166534; border-color: #86efac; }
 .chip-locked { background: var(--danger-bg); color: var(--danger-text); border-color: #fca5a5; }
 .chip-mine { background: #dbeafe; color: #1e40af; border-color: #93c5fd; }
 
@@ -384,7 +382,6 @@ body {
 .side-card.danger-note { background: #fff7ed; border-color: #fdba74; }
 .side-danger { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
 
-.status-badge-readonly { font-weight: 700; font-size: 14px; }
 
 .tag-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 30px; margin-bottom: 8px; }
 .tag-add { display: flex; gap: 6px; }
@@ -482,4 +479,78 @@ body {
   right: 0;
   margin: 0;
   z-index: 20;
+}
+
+/* Download card */
+.download-row { display: flex; gap: 8px; align-items: stretch; }
+.download-row .field-select { flex: 1; }
+.download-row .btn { flex: 0 0 auto; align-self: center; }
+
+/* Release warning */
+.release-warning {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #92400e;
+  background: #fef3c7;
+  border: 1px solid #fcd34d;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+/* Force-unlock overlay (full-screen) */
+.force-unlock-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(17, 24, 39, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+.force-unlock-overlay[hidden] { display: none; }
+.force-unlock-card {
+  background: #fff;
+  border-radius: 16px;
+  padding: 32px 36px;
+  max-width: 480px;
+  width: 100%;
+  text-align: center;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.4);
+  cursor: default;
+}
+.force-unlock-eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #b45309;
+  margin: 0 0 8px;
+}
+.force-unlock-title {
+  font-size: 24px;
+  line-height: 1.25;
+  margin: 0 0 12px;
+  color: #111827;
+}
+.force-unlock-text {
+  font-size: 14px;
+  line-height: 1.55;
+  color: #374151;
+  margin: 0 0 20px;
+}
+.force-unlock-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.force-unlock-dismiss {
+  font-size: 11px;
+  color: #9ca3af;
+  margin: 0;
 }

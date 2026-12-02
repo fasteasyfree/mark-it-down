@@ -12,7 +12,6 @@ import (
 type Doc struct {
 	ID         string
 	Title      string
-	Status     string
 	Authors    []string
 	Tags       []string
 	CreatedAt  string // ISO-ish, compared lexicographically
@@ -26,7 +25,6 @@ type Doc struct {
 // Filters describes a metadata filter request (spec §8).
 type Filters struct {
 	Tag    string   // single tag (exact, case-insensitive)
-	Status string
 	Author string   // matches any author (case-insensitive)
 	After  string   // inclusive lower bound on UpdatedAt (lexicographic)
 	Before string   // inclusive upper bound
@@ -45,9 +43,6 @@ func MatchesFilters(d Doc, f Filters) bool {
 		if !match {
 			return false
 		}
-	}
-	if f.Status != "" && !strings.EqualFold(d.Status, f.Status) {
-		return false
 	}
 	if f.Author != "" {
 		match := false

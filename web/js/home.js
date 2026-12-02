@@ -11,7 +11,6 @@
     docCount: $('#doc-count'),
     filterNote: $('#filter-note'),
     filterQ: $('#filter-q'),
-    filterStatus: $('#filter-status'),
     filterTag: $('#filter-tag'),
     banner: $('#home-banner'),
   };
@@ -28,14 +27,13 @@
   function currentFilters() {
     return {
       q: els.filterQ.value.trim(),
-      status: els.filterStatus.value,
       tag: els.filterTag.value.trim(),
     };
   }
 
   function hasFilters() {
     const f = currentFilters();
-    return !!(f.q || f.status || f.tag);
+    return !!(f.q || f.tag);
   }
 
   async function load() {
@@ -76,7 +74,6 @@
         const meta = document.createElement('span');
         meta.className = 'doc-meta';
         const bits = [];
-        if (doc.status) bits.push(doc.status === 'published' ? 'Published' : 'Draft');
         if (doc.updatedBy) bits.push(doc.updatedBy);
         if (doc.updatedAt) {
           const d = new Date(doc.updatedAt);
@@ -122,7 +119,6 @@
   ['input', 'change'].forEach((evt) => {
     els.filterQ.addEventListener(evt, scheduleLoad);
     els.filterTag.addEventListener(evt, scheduleLoad);
-    els.filterStatus.addEventListener(evt, scheduleLoad);
   });
 
   UserSwitcher.load().then(() => load());

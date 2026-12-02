@@ -1,7 +1,7 @@
 // Document editing page. Editing is only allowed while the user holds a
-// manual checkout (lock). Management sections (tags, status, history,
-// delete) live in the management sidebar; all mutations require the checkout
-// except read-only viewing of the document.
+// manual checkout (lock). Management sections (tags, history, delete) live in
+// the management sidebar; all mutations require the checkout except read-only
+// viewing of the document.
 (function () {
   'use strict';
 
@@ -18,10 +18,8 @@
     newForm: $('#new-doc-form'),
     newTitle: $('#new-title'),
     newId: $('#new-id'),
-    newStatus: $('#new-status'),
     crumbId: $('#doc-crumb-id'),
     titleInput: $('#doc-title-input'),
-    statusChip: $('#status-chip'),
     lockChip: $('#lock-chip'),
     lockBanner: $('#lock-banner'),
     textarea: $('#editor-textarea'),
@@ -41,7 +39,6 @@
     lockState: $('#lock-state'),
     btnLock: $('#btn-lock'),
     btnUnlock: $('#btn-unlock'),
-    statusSelect: $('#status-select'),
     tagChips: $('#tag-chips'),
     tagInput: $('#tag-input'),
     tagAdd: $('#tag-add-btn'),
@@ -52,6 +49,15 @@
     historyList: $('#history-list'),
     btnDelete: $('#btn-delete'),
     btnDeleteConfirm: $('#btn-delete-confirm'),
+    downloadFormat: $('#download-format'),
+    btnDownload: $('#btn-download'),
+    downloadNote: $('#download-note'),
+    releaseWarning: $('#release-warning'),
+    forceUnlockOverlay: $('#force-unlock-overlay'),
+    forceUnlockEyebrow: $('#force-unlock-eyebrow'),
+    forceUnlockTitle: $('#force-unlock-title'),
+    forceUnlockText: $('#force-unlock-text'),
+    forceUnlockActions: $('#force-unlock-actions'),
   };
 
   const state = {
@@ -61,9 +67,11 @@
     isNew,
     scratchTimer: null,
     title: '',
-    status: 'draft',
     tags: [],
     body: '',
+    savedBody: null,   // last body we saved/synced — used for dirty detection
+    dirty: false,      // unsaved changes (typing since last save)
+    inScratch: false,  // the editor currently shows the scratch version
     createdAt: '',
     updatedAt: '',
     by: '',
@@ -73,6 +81,13 @@
     lockExpiresAt: '',
     viewingHistorical: null, // { ts, comment }
     historyCache: new Map(),
+    // when the user started editing (for force-unlock detection)
+    sessionUpdatedAt: null, // updatedAt when we acquired/held the lock
+    sessionAt: null,        // timestamp when the user started editing
+    editingLost: false,     // the lock was lost and we surfaced the overlay
+    idleWarned: false,      // idle warning shown (cooldown)
+    lastActivityAt: null,   // last editor/user activity (idle detection)
+    confirmWindowMs: 30000, // confirm-prompt window (seconds -> ms), server-configured
   };
 
   // ---------- helpers ----------
@@ -110,7 +125,7 @@
       if (!id) id = slugify(title);
       if (!id) { showBanner('ID is required (or auto-derive it from the title).', 'warn'); return; }
       try {
-        const res = await Api.createDocument({ id, title, content: '', status: els.newStatus.value || 'draft' });
+        const res = await Api.createDocument({ id, title, content: '' });
         // settle the URL before loading so a refresh re-opens the doc, not the form
         history.replaceState({}, '', `/document.html?id=${encodeURIComponent(res.id)}`);
         await loadDocument(res.id);
@@ -141,10 +156,11 @@
     state.currentId = doc.id || id;
     state.body = doc.body || '';
     state.title = doc.title || '';
-    state.status = doc.status || 'draft';
     state.tags = Array.isArray(doc.tags) ? [...doc.tags] : [];
+    const me = currentUserName();
+    const mine = !!doc.lockedBy && !!me && doc.lockedBy.toLowerCase() === me.toLowerCase();
     state.lockedBy = doc.lockedBy || '';
-    state.isLockedByOther = !!doc.lockedBy;
+    state.isLockedByOther = !!doc.lockedBy && !mine;
     state.temp = !!doc.temp;
     state.tempUser = doc.tempUser || '';
     state.tempLastUpdatedAt = doc.tempLastUpdatedAt || '';
@@ -153,6 +169,32 @@
     state.createdAt = doc.createdAt || '';
     state.updatedAt = doc.updatedAt || '';
     state.by = doc.updatedBy || '';
+
+    // If the user holds the checkout and a scratch file exists, show the
+    // scratch version — not current.md — so in-progress edits survive
+    // navigation away and back.
+    state.inScratch = false;
+    if (mine && state.temp) {
+      try {
+        const scratch = await Api.getTemp(state.currentId);
+        if (scratch && typeof scratch.content === 'string' && scratch.content !== '') {
+          state.body = scratch.content;
+          state.inScratch = true;
+        }
+      } catch (_) { /* fall back to current.md */ }
+    }
+
+    // Remember when the user started editing (used for force-unlock detection).
+    if (mine) {
+      state.sessionAt = Date.now();
+      state.sessionUpdatedAt = state.updatedAt;
+      state.lastActivityAt = Date.now();
+    } else {
+      state.sessionAt = null;
+      state.sessionUpdatedAt = null;
+    }
+    state.editingLost = false;
+    state.idleWarned = false;
     hideHistoricalBanner();
     document.title = `Mark It Down — ${state.title || state.currentId}`;
 
@@ -160,14 +202,14 @@
     els.viewerView.hidden = false;
     els.crumbId.textContent = state.currentId;
     els.titleInput.value = state.title;
-    els.statusChip.textContent = state.status === 'published' ? 'Published' : 'Draft';
-    els.statusChip.className = 'chip chip-status ' + (state.status === 'published' ? 'chip-published' : 'chip-draft');
-    els.statusSelect.value = state.status;
     els.metaId.textContent = state.currentId;
 
     els.metaCreated.textContent = state.createdAt ? formatDate(state.createdAt) : '—';
     els.metaUpdated.textContent = state.updatedAt ? formatDate(state.updatedAt) : '—';
     els.metaBy.textContent = state.by || '—';
+
+    state.savedBody = state.body;
+    state.dirty = false;
 
     // initialize the editor
     Editor.init({
@@ -348,9 +390,15 @@
 
   async function acquireLock() {
     if (!state.currentId) return;
+    cancelReleaseArm();
     try {
       await Api.acquireLock(state.currentId);
       renderMineUI();
+      state.sessionAt = Date.now();
+      state.sessionUpdatedAt = state.updatedAt;
+      state.lastActivityAt = Date.now();
+      state.editingLost = false;
+      state.idleWarned = false;
     } catch (err) {
       state.isEditing = false;
       // re-read the doc so the banner/chip reflect reality
@@ -364,13 +412,60 @@
     }
   }
 
+  let releaseArmed = false;
+  let releaseTimer = null;
+  let releaseCountdown = null;
+
+  function cancelReleaseArm() {
+    releaseArmed = false;
+    clearInterval(releaseTimer);
+    clearInterval(releaseCountdown);
+    releaseTimer = null;
+    releaseCountdown = null;
+    els.releaseWarning.hidden = true;
+    els.btnUnlock.disabled = false;
+    els.btnUnlock.textContent = 'Release checkout';
+  }
+
+  function armRelease() {
+    releaseArmed = true;
+    const dirty = state.dirty;
+    const msg = dirty
+      ? 'You have unsaved changes — releasing the checkout will lose them. Click Confirm release after the 3-second countdown to release.'
+      : 'Releasing the checkout will lose any unsaved changes. Click Confirm release after the 3-second countdown to release.';
+    els.releaseWarning.textContent = msg;
+    els.releaseWarning.hidden = false;
+    let remaining = 3;
+    els.btnUnlock.disabled = true;
+    els.btnUnlock.textContent = `Confirm release in ${remaining}s…`;
+    releaseTimer = setInterval(() => {
+      remaining--;
+      if (remaining <= 0) {
+        clearInterval(releaseTimer);
+        releaseTimer = null;
+        els.btnUnlock.disabled = false;
+        els.btnUnlock.textContent = 'Confirm release';
+      } else {
+        els.btnUnlock.textContent = `Confirm release in ${remaining}s…`;
+      }
+    }, 1000);
+  }
+
   async function releaseLock() {
     if (!state.currentId) return;
+    if (!releaseArmed) {
+      armRelease();
+      return;
+    }
+    cancelReleaseArm();
     try {
       await Api.releaseLock(state.currentId);
       state.isEditing = false;
+      cancelReleaseArm();
       applyLockUI('');
       setScratch('', '');
+      state.dirty = false;
+      state.inScratch = false;
     } catch (err) {
       showBanner('Release failed: ' + err.message);
     }
@@ -380,6 +475,9 @@
   function onEditorChange(content) {
     if (state.viewingHistorical) return;
     state.body = content;
+    state.dirty = true;
+    state.inScratch = true;
+    state.lastActivityAt = Date.now();
     if (!state.isEditing) { setScratch('', ''); return; }
     setScratch('Saving scratch…', 'saving');
     clearTimeout(state.scratchTimer);
@@ -390,6 +488,11 @@
     if (!state.currentId || !state.isEditing) return;
     try {
       await Api.putTemp(state.currentId, state.body, 'api');
+      state.dirty = false;
+      state.savedBody = state.body;
+      if (releaseArmed && els.releaseWarning && !els.releaseWarning.hidden) {
+        els.releaseWarning.textContent = 'Releasing the checkout will lose any unsaved changes. Click Confirm release after the 3-second countdown to release.';
+      }
       setScratch('Scratch saved', 'saved');
     } catch (err) {
       setScratch('Scratch save failed', '');
@@ -416,16 +519,14 @@
         content: Editor.getValue(),
         comment,
         title: els.titleInput.value.trim() || state.title,
-        status: state.status,
       };
       await Api.updateDocument(state.currentId, payload);
       try { await Api.purgeTemp(state.currentId); } catch (_) {}
       state.body = payload.content;
+      state.savedBody = payload.content;
+      state.dirty = false;
       state.title = payload.title;
       els.titleInput.value = payload.title;
-      state.status = payload.status;
-      els.statusChip.textContent = state.status === 'published' ? 'Published' : 'Draft';
-      els.statusChip.className = 'chip chip-status ' + (state.status === 'published' ? 'chip-published' : 'chip-draft');
       state.updatedAt = new Date().toISOString();
       setScratch('Committed', 'saved');
       showBanner('Committed.', 'info');
@@ -508,26 +609,6 @@
     }
   });
 
-  els.statusSelect.addEventListener('change', async () => {
-    if (!state.isEditing || !state.currentId) { els.statusSelect.value = state.status; return; }
-    const next = els.statusSelect.value;
-    if (next === state.status) return;
-    const prev = state.status;
-    state.status = next;
-    els.statusChip.textContent = next === 'published' ? 'Published' : 'Draft';
-    els.statusChip.className = 'chip chip-status ' + (next === 'published' ? 'chip-published' : 'chip-draft');
-    try {
-      await Api.updateMeta(state.currentId, { status: next });
-      showBanner(`Status set to ${next}.`, 'info');
-    } catch (err) {
-      state.status = prev;
-      els.statusSelect.value = prev;
-      els.statusChip.textContent = prev === 'published' ? 'Published' : 'Draft';
-      els.statusChip.className = 'chip chip-status ' + (prev === 'published' ? 'chip-published' : 'chip-draft');
-      showBanner('Status update failed: ' + err.message, 'warn');
-    }
-  });
-
   // ---------- history ----------
   async function loadHistory() {
     if (!state.currentId) return;
@@ -586,13 +667,11 @@
       await Api.restoreVersion(state.currentId, ts, 'restored from history');
       const doc = await Api.getDocument(state.currentId);
       state.body = doc.body;
+      state.savedBody = doc.body;
+      state.dirty = false;
       Editor.setValue(doc.body);
       state.title = doc.title || state.title;
       els.titleInput.value = state.title;
-      state.status = doc.status || state.status;
-      els.statusChip.textContent = state.status === 'published' ? 'Published' : 'Draft';
-      els.statusChip.className = 'chip chip-status ' + (state.status === 'published' ? 'chip-published' : 'chip-draft');
-      els.statusSelect.value = state.status;
       showBanner('Version restored.', 'info');
       loadHistory();
       loadDocument(state.currentId);
@@ -618,6 +697,255 @@
       els.btnDelete.hidden = false;
     }
   });
+
+  // ---------- download ----------
+  async function doDownload(format) {
+    if (!state.currentId) return;
+    if (els.btnDownload) els.btnDownload.disabled = true;
+    try {
+      const res = await Api.download(state.currentId, format);
+      const url = URL.createObjectURL(res.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = res.filename || (format === 'html' ? `${state.currentId}.html` : `${state.currentId}.md`);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      const note = format === 'md'
+        ? 'Markdown downloaded (zip when the document has images).'
+        : 'HTML downloaded.';
+      if (els.downloadNote) els.downloadNote.textContent = note;
+    } catch (err) {
+      showBanner('Download failed: ' + err.message, 'warn');
+    } finally {
+      if (els.btnDownload) els.btnDownload.disabled = false;
+    }
+  }
+
+  if (els.btnDownload) {
+    els.btnDownload.addEventListener('click', () => {
+      doDownload(els.downloadFormat ? els.downloadFormat.value : 'md');
+    });
+  }
+
+  // ---------- force-unlock overlay ----------
+  // Idle threshold (ms): considered "idle" after this much no-activity time.
+  // Frontend-only (no config knob exists for this).
+  const IDLE_THRESHOLD_MS = 30000;
+  // Tracked state for idle/expiry detection.
+  const FORCE_UNLOCK_COOLDOWN_MS = 60000;
+
+  function hideForceUnlockOverlay() {
+    clearExpiryTimer();
+    if (!els.forceUnlockOverlay) return;
+    els.forceUnlockOverlay.hidden = true;
+    els.forceUnlockActions.innerHTML = '';
+    forceUnlockMode = null;
+  }
+
+  function showForceUnlockOverlay({ eyebrow, title, text, buttons }) {
+    if (!els.forceUnlockOverlay) return;
+    if (els.forceUnlockEyebrow) els.forceUnlockEyebrow.textContent = eyebrow || 'Checkout lost';
+    els.forceUnlockTitle.textContent = title;
+    els.forceUnlockText.textContent = text;
+    els.forceUnlockActions.innerHTML = '';
+    for (const btn of buttons || []) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn ' + (btn.primary ? 'btn-primary' : 'btn-outline');
+      b.textContent = btn.label;
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        btn.onClick();
+      });
+      els.forceUnlockActions.appendChild(b);
+    }
+    els.forceUnlockOverlay.hidden = false;
+  }
+
+  function dismissForceUnlockOverlay(fallback) {
+    const mode = forceUnlockMode;
+    hideForceUnlockOverlay();
+    forceUnlockMode = null;
+    if (mode === 'idle') {
+      // Keep editing: renew the checkout, scratch stays as-is.
+      state.idleWarned = false;
+      Api.confirmLock(state.currentId).then(() => {
+        // refresh the expiry so the next idle stretch can warn again
+        state.lockExpiresAt = '';
+      }).catch(() => {});
+    }
+    if (fallback) fallback();
+  }
+
+  let forceUnlockMode = null; // 'idle' | 'expired'
+  let expiryTimer = null;
+
+  function clearExpiryTimer() {
+    if (expiryTimer) { clearTimeout(expiryTimer); expiryTimer = null; }
+  }
+
+  // Idle-warning overlay: about to be force-unlocked because idle.
+  // Enter/click resumes the session by renewing the checkout.
+  function showIdleWarningOverlay() {
+    forceUnlockMode = 'idle';
+    showForceUnlockOverlay({
+      title: 'You are about to be forcefully unlocked',
+      eyebrow: 'About to expire',
+      text: 'Your checkout is about to expire because you appear to be idle. Press Enter or click anywhere to keep editing — your scratch version is saved.',
+      buttons: [{
+        label: 'Keep editing (renew checkout)',
+        primary: true,
+        onClick: () => dismissForceUnlockOverlay(),
+      }],
+    });
+    // Auto-expire: if the user doesn't dismiss in time, hide the warning
+    // the moment the lock lapses and surface the expired state.
+    clearExpiryTimer();
+    const expires = new Date(state.lockExpiresAt);
+    if (state.lockExpiresAt && !isNaN(expires.getTime())) {
+      const remaining = expires.getTime() - Date.now();
+      if (remaining > 0) {
+        expiryTimer = setTimeout(() => {
+          expiryTimer = null;
+          if (forceUnlockMode !== 'idle') return; // already dismissed/renewed
+          hideForceUnlockOverlay();
+          state.lockedBy = '';
+          applyLockUI('');
+          saveScratch().catch(() => {});
+          showExpiredOverlay();
+        }, remaining + 250);
+      }
+    }
+  }
+
+  // Expired overlay: checkout was force-unlocked (idle expiry or admin force).
+  function showExpiredOverlay() {
+    if (state.editingLost) return; // already surfaced
+    state.editingLost = true;
+    forceUnlockMode = 'expired';
+    const changed = state.sessionUpdatedAt && state.updatedAt && state.sessionUpdatedAt !== state.updatedAt;
+    const buttons = [];
+    if (!changed) {
+      buttons.push({
+        label: 'Resume editing',
+        primary: true,
+        onClick: () => {
+          hideForceUnlockOverlay();
+          resumeEditing();
+        },
+      });
+    } else {
+      buttons.push({
+        label: 'Download current document',
+        primary: true,
+        onClick: () => {
+          hideForceUnlockOverlay();
+          doDownload('md');
+        },
+      });
+    }
+    buttons.push({
+      label: changed ? 'View current document' : 'View current document instead',
+      primary: false,
+      onClick: () => hideForceUnlockOverlay(),
+    });
+    showForceUnlockOverlay({
+      eyebrow: 'Checkout lost',
+      title: 'You have been forcefully unlocked',
+      text: 'Your changes were saved to the scratch version. ' + (changed ? 'The document was updated while you were away.' : 'No one else has updated the document.'),
+      buttons,
+    });
+  }
+
+  // Resume editing after a force-unlock: re-acquire the checkout and load
+  // the scratch version.
+  async function resumeEditing() {
+    if (!state.currentId) return;
+    try {
+      await Api.acquireLock(state.currentId);
+    } catch (err) {
+      showBanner('Could not resume editing: ' + err.message, 'warn');
+      await loadDocument(state.currentId);
+      return;
+    }
+    state.sessionAt = Date.now();
+    state.sessionUpdatedAt = state.updatedAt;
+    state.editingLost = false;
+    state.idleWarned = false;
+    // load the scratch version back into the editor
+    let scratch = '';
+    try {
+      const t = await Api.getTemp(state.currentId);
+      if (t && typeof t.content === 'string') scratch = t.content;
+    } catch (_) {}
+    if (scratch !== '') {
+      state.body = scratch;
+      state.inScratch = true;
+    } else {
+      state.body = (await Api.getDocument(state.currentId)).body || '';
+      state.inScratch = false;
+    }
+    state.savedBody = state.body;
+    state.dirty = false;
+    Editor.setValue(state.body);
+    renderMineUI();
+    showBanner('Checkout renewed — resumed editing.', 'info');
+  }
+
+  // Overlay dismiss: Enter or click anywhere outside the card.
+  if (els.forceUnlockOverlay) {
+    els.forceUnlockOverlay.addEventListener('click', (e) => {
+      // Clicking anywhere on the overlay dismisses it (action buttons stop
+      // propagation and handle their own action).
+      dismissForceUnlockOverlay();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      if (els.forceUnlockOverlay && !els.forceUnlockOverlay.hidden && !(e.target instanceof HTMLButtonElement)) {
+        e.preventDefault();
+        dismissForceUnlockOverlay();
+      }
+    });
+  }
+
+  // Idle-warning + force-unlock detection from the polling loop.
+  function detectForceState() {
+    if (!state.isEditing || state.viewingHistorical) return;
+    const me = currentUserName();
+    const lockHeldByMe = state.lockedBy && me && state.lockedBy.toLowerCase() === me.toLowerCase();
+    const lockGone = !lockHeldByMe && !!state.sessionAt; // was editing, now not
+    if (lockGone) {
+      // best-effort: make sure the scratch is saved before surfacing
+      saveScratch().catch(() => {});
+      showExpiredOverlay();
+      return;
+    }
+    // idle warning: lock expiring within the configured confirm window while
+    // we still hold it and the user looks idle. The idle threshold (30s) is a
+    // documented frontend constant — no config knob exists for it.
+    if (!state.idleWarned && state.lockExpiresAt) {
+      const expires = new Date(state.lockExpiresAt);
+      if (!isNaN(expires)) {
+        const ms = expires.getTime() - Date.now();
+        const last = state.lastActivityAt || 0;
+        const idleMs = last ? Date.now() - last : 0;
+        if (ms > 0 && ms < state.confirmWindowMs && idleMs > IDLE_THRESHOLD_MS) {
+          state.idleWarned = true;
+          showIdleWarningOverlay();
+        }
+      }
+    }
+  }
+
+  // track user activity (typing, clicks) so idle detection is honest
+  document.addEventListener('keydown', () => {
+    if (state.isEditing && !state.viewingHistorical) state.lastActivityAt = Date.now();
+  }, { passive: true });
+  document.addEventListener('pointerdown', () => {
+    if (state.isEditing && !state.viewingHistorical) state.lastActivityAt = Date.now();
+  }, { passive: true });
 
   // ---------- wire lock buttons ----------
   els.btnLock.addEventListener('click', acquireLock);
@@ -651,6 +979,13 @@
     // Reset stale editing state: the previous user's checkout is gone from
     // the frontend's perspective. Backend lock state (if any) is re-read.
     state.isEditing = false;
+    cancelReleaseArm();
+    hideForceUnlockOverlay();
+    state.editingLost = false;
+    state.sessionAt = null;
+    state.sessionUpdatedAt = null;
+    state.lastActivityAt = null;
+    state.idleWarned = false;
     state.viewingHistorical = null;
     hideHistoricalBanner();
     document.querySelectorAll('.history-item.is-viewing').forEach((el) => el.classList.remove('is-viewing'));
@@ -671,6 +1006,21 @@
   function stopPolling() {
     if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
   }
+
+  // Flush the scratch version on navigation/close (best-effort).
+  window.addEventListener('beforeunload', () => {
+    if (!state.currentId || !state.isEditing) return;
+    if (!state.dirty && state.body === state.savedBody) return;
+    try {
+      const me = window.UserSwitcher && window.UserSwitcher.currentUser ? window.UserSwitcher.currentUser() : 'api';
+      fetch(`/api/documents/${encodeURIComponent(state.currentId)}/temp`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: state.body, user: me || 'api' }),
+        keepalive: true,
+      });
+    } catch (_) {}
+  });
 
   async function refreshDocument() {
     if (!state.currentId) return;
@@ -696,6 +1046,7 @@
         }
       }
       applyLockUI(doc.lockedBy || '');
+      detectForceState();
     } catch (_) {}
   }
 
@@ -716,6 +1067,7 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (!els.imagePrompt.hidden) Editor.cancelImagePrompt();
+      if (releaseArmed) cancelReleaseArm();
       if (state.viewingHistorical) backToCurrent();
       if (!els.btnDeleteConfirm.hidden) {
         els.btnDeleteConfirm.hidden = true;
@@ -728,14 +1080,27 @@
   function initApp() {
     if (isNew) {
       initNewMode();
-    } else if (docId) {
-      loadDocument(docId).then(() => startPolling());
-      window.addEventListener('beforeunload', stopPolling);
-    } else {
-      showBanner('No document specified.', 'warn');
-      history.replaceState({}, '', '/');
-      setTimeout(() => { location.href = '/'; }, 1200);
+      return;
     }
+    if (docId) {
+      // Load server-side lock configuration (TTL + confirm-prompt window).
+      // Best-effort: fall back to the built-in 30s window on failure.
+      Api.getLockConfig()
+        .then((cfg) => {
+          if (cfg && typeof cfg.confirmWindowSeconds === 'number' && cfg.confirmWindowSeconds > 0) {
+            state.confirmWindowMs = cfg.confirmWindowSeconds * 1000;
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          loadDocument(docId).then(() => startPolling());
+          window.addEventListener('beforeunload', stopPolling);
+        });
+      return;
+    }
+    showBanner('No document specified.', 'warn');
+    history.replaceState({}, '', '/');
+    setTimeout(() => { location.href = '/'; }, 1200);
   }
 
   if (typeof window.UserSwitcher !== 'undefined') {
@@ -754,7 +1119,6 @@
   applyLockUI = function (lockedBy) {
     origApplyLockUI(lockedBy);
     // reflect management section editability
-    els.statusSelect.disabled = !state.isEditing;
     els.tagInput.disabled = !state.isEditing;
     els.tagAdd.disabled = !state.isEditing;
     els.titleInput.readOnly = !state.isEditing;
