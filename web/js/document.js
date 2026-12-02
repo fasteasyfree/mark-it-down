@@ -215,6 +215,12 @@
 
     els.creationView.hidden = true;
     els.viewerView.hidden = false;
+
+    // record as a recently-worked-on document (drives the home page widget)
+    if (typeof window.RecentDocs !== 'undefined') {
+      window.RecentDocs.touch({ id: state.currentId, title: state.title, updatedAt: state.updatedAt });
+    }
+
     els.crumbId.textContent = state.currentId;
     els.titleInput.value = state.title;
     els.metaId.textContent = state.currentId;

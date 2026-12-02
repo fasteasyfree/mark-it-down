@@ -1,6 +1,5 @@
-// Homepage — document selection with filter/search. No editing happens here.
-// Clicking a document navigates to its editing page; "New document" opens
-// the document page in creation mode.
+// Homepage — document selection with filter/search, recently-worked-on
+// section, and a collapsible tag browser. No editing happens here.
 (function () {
   'use strict';
 
@@ -11,11 +10,21 @@
     docCount: $('#doc-count'),
     filterNote: $('#filter-note'),
     filterQ: $('#filter-q'),
-    filterTag: $('#filter-tag'),
     banner: $('#home-banner'),
+    recentSection: $('#recent-section'),
+    recentList: $('#recent-list'),
+    tagSection: $('#tag-section'),
+    tagSectionCount: $('#tag-section-count'),
+    tagFilterInput: $('#tag-filter-input'),
+    tagCloud: $('#tag-cloud'),
   };
 
   let filterTimer = null;
+  let cachedAllDocs = null;  // last unfiltered list (drives cloud + recent)
+
+  // selected tag (synced to the URL query string)
+  const url = new URL(window.location.href);
+  let selectedTag = (url.searchParams.get('tag') || '').trim();
 
   function showBanner(msg, kind) {
     els.banner.hidden = false;
@@ -27,7 +36,7 @@
   function currentFilters() {
     return {
       q: els.filterQ.value.trim(),
-      tag: els.filterTag.value.trim(),
+      tag: selectedTag,
     };
   }
 
@@ -36,71 +45,202 @@
     return !!(f.q || f.tag);
   }
 
+  // --- URL sync (bookmarkable tag filter) ---
+  function syncUrl() {
+    const u = new URL(window.location.href);
+    if (selectedTag) u.searchParams.set('tag', selectedTag);
+    else u.searchParams.delete('tag');
+    history.replaceState({}, '', u.pathname + (u.search ? '?' + u.searchParams.toString() : '') + u.hash);
+  }
+
+  function selectTag(tag) {
+    selectedTag = (tag || '').trim();
+    syncUrl();
+    load();
+  }
+
+  // --- wildcard matcher (* = any characters, case-insensitive) ---
+  function escapeRegExp(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+  function wildcardMatch(pattern, text) {
+    const p = (pattern || '').trim().toLowerCase();
+    if (!p) return true;
+    const regex = p.split('*').map(escapeRegExp).join('.*');
+    return new RegExp(regex).test((text || '').toLowerCase());
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d)) return '';
+    const now = Date.now();
+    const diff = now - d.getTime();
+    if (diff < 60 * 1000) return 'just now';
+    if (diff < 60 * 60 * 1000) return `${Math.floor(diff / 60000)} min ago`;
+    if (diff < 24 * 60 * 60 * 1000) return `${Math.floor(diff / 3600000)} hr ago`;
+    if (diff < 7 * 24 * 60 * 60 * 1000) return `${Math.floor(diff / 86400000)} d ago`;
+    return d.toLocaleDateString();
+  }
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  // --- recently-worked-on section ---
+  function renderRecent(allDocs) {
+    const section = els.recentSection;
+    const list = els.recentList;
+    const existingIds = allDocs.map((d) => d.id);
+    const recent = window.RecentDocs ? window.RecentDocs.prune(existingIds) : [];
+    if (!recent.length) {
+      section.hidden = true;
+      list.innerHTML = '';
+      return;
+    }
+    const byId = new Map(allDocs.map((d) => [d.id, d]));
+    list.innerHTML = '';
+    for (const entry of recent.slice(0, 6)) {
+      const doc = byId.get(entry.id);
+      const a = el('a', 'recent-card');
+      a.href = `/document.html?id=${encodeURIComponent(entry.id)}`;
+      const thumb = el('span', 'recent-thumb', (entry.title || entry.id || '?').trim()[0].toUpperCase());
+      thumb.setAttribute('aria-hidden', 'true');
+      const meta = el('span', 'recent-meta');
+      const title = el('span', 'recent-title', doc ? (doc.title || doc.id) : (entry.title || entry.id));
+      title.title = entry.title || entry.id;
+      const when = el('span', 'recent-date');
+      const updatedAt = (doc && doc.updatedAt) || entry.updatedAt;
+      if (updatedAt) {
+        when.textContent = `Edited ${fmtDate(updatedAt)}`;
+      }
+      meta.appendChild(title);
+      if (when.textContent) meta.appendChild(when);
+      a.appendChild(thumb);
+      a.appendChild(meta);
+      list.appendChild(a);
+    }
+    section.hidden = false;
+  }
+
+  // --- tag cloud ---
+  function renderTagCloud(allDocs) {
+    const counts = new Map();
+    for (const doc of allDocs) {
+      for (const tag of (doc.tags || [])) {
+        counts.set(tag, (counts.get(tag) || 0) + 1);
+      }
+    }
+    const pattern = els.tagFilterInput ? els.tagFilterInput.value.trim() : '';
+    const shown = [...counts.entries()]
+      .filter(([tag]) => wildcardMatch(pattern, tag))
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+
+    els.tagSectionCount.textContent = counts.size ? `(${counts.size})` : '';
+    els.tagCloud.innerHTML = '';
+    if (!shown.length) {
+      els.tagCloud.appendChild(el('span', 'tag-cloud-empty', pattern ? `No tags match “${pattern}”.` : 'No tags yet — add tags while editing.'));
+      return;
+    }
+    for (const [tag, count] of shown) {
+      const btn = el('button', 'tag-cloud-item');
+      btn.type = 'button';
+      btn.textContent = `${tag} ×${count}`;
+      const active = tag.toLowerCase() === selectedTag.toLowerCase();
+      if (active) btn.classList.add('is-active');
+      btn.setAttribute('aria-pressed', String(active));
+      btn.addEventListener('click', () => {
+        selectTag(active ? '' : tag);
+      });
+      els.tagCloud.appendChild(btn);
+    }
+  }
+
+  // --- documents list ---
+  function renderDocList(docs) {
+    els.docCount.textContent = docs.length ? `(${docs.length})` : '';
+    els.filterNote.hidden = !hasFilters();
+    els.docList.innerHTML = '';
+
+    if (docs.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'empty';
+      li.textContent = hasFilters()
+        ? 'No documents match the current filters.'
+        : 'No documents yet — create one to get started.';
+      els.docList.appendChild(li);
+      return;
+    }
+
+    for (const doc of docs) {
+      const li = document.createElement('li');
+      const a = document.createElement('a');
+      a.className = 'doc-card';
+      a.href = `/document.html?id=${encodeURIComponent(doc.id)}`;
+      if (doc.lockedBy) a.classList.add('locked-other');
+
+      const title = document.createElement('span');
+      title.className = 'doc-title';
+      title.textContent = doc.title || doc.id;
+
+      const idLine = document.createElement('span');
+      idLine.className = 'doc-id';
+      idLine.textContent = doc.id;
+
+      const meta = document.createElement('span');
+      meta.className = 'doc-meta';
+      const bits = [];
+      if (doc.updatedBy) bits.push(doc.updatedBy);
+      if (doc.updatedAt) {
+        const d = new Date(doc.updatedAt);
+        if (!isNaN(d)) bits.push(d.toLocaleDateString());
+      }
+      if (doc.lockedBy) bits.push('locked');
+      meta.textContent = bits.join(' · ');
+
+      if (doc.tags && doc.tags.length) {
+        const tagRow = document.createElement('span');
+        tagRow.className = 'doc-tags';
+        for (const tag of doc.tags) {
+          const s = document.createElement('span');
+          s.className = 'tag-chip tag-chip-sm';
+          s.textContent = tag;
+          tagRow.appendChild(s);
+        }
+        a.appendChild(tagRow);
+      }
+
+      a.appendChild(title);
+      a.appendChild(idLine);
+      a.appendChild(meta);
+      li.appendChild(a);
+      els.docList.appendChild(li);
+    }
+  }
+
   async function load() {
+    // unfiltered list: drives the recent section, tag cloud, and prune
+    let allDocs = cachedAllDocs || [];
     try {
-      const filters = currentFilters();
-      const res = await Api.listDocuments(filters);
-      const docs = res.documents || [];
+      const res = await Api.listDocuments({});
+      allDocs = res.documents || [];
+      cachedAllDocs = allDocs;
+    } catch (err) {
+      showBanner('Failed to load documents: ' + err.message);
+      // still try the filtered list so the page isn't blank
+      allDocs = cachedAllDocs || [];
+    }
 
-      els.docCount.textContent = docs.length ? `(${docs.length})` : '';
-      els.filterNote.hidden = !hasFilters();
-      els.docList.innerHTML = '';
+    renderRecent(allDocs);
+    renderTagCloud(allDocs);
 
-      if (docs.length === 0) {
-        const li = document.createElement('li');
-        li.className = 'empty';
-        li.textContent = hasFilters()
-          ? 'No documents match the current filters.'
-          : 'No documents yet — create one to get started.';
-        els.docList.appendChild(li);
-        return;
-      }
-
-      for (const doc of docs) {
-        const li = document.createElement('li');
-        const a = document.createElement('a');
-        a.className = 'doc-card';
-        a.href = `/document.html?id=${encodeURIComponent(doc.id)}`;
-        if (doc.lockedBy) a.classList.add('locked-other');
-
-        const title = document.createElement('span');
-        title.className = 'doc-title';
-        title.textContent = doc.title || doc.id;
-
-        const idLine = document.createElement('span');
-        idLine.className = 'doc-id';
-        idLine.textContent = doc.id;
-
-        const meta = document.createElement('span');
-        meta.className = 'doc-meta';
-        const bits = [];
-        if (doc.updatedBy) bits.push(doc.updatedBy);
-        if (doc.updatedAt) {
-          const d = new Date(doc.updatedAt);
-          if (!isNaN(d)) bits.push(d.toLocaleDateString());
-        }
-        if (doc.lockedBy) bits.push('locked');
-        meta.textContent = bits.join(' · ');
-
-        const tags = (doc.tags || []).map((t) => document.createElement('span'));
-        if (tags.length) {
-          const tagRow = document.createElement('span');
-          tagRow.className = 'doc-tags';
-          for (const tag of doc.tags) {
-            const s = document.createElement('span');
-            s.className = 'tag-chip tag-chip-sm';
-            s.textContent = tag;
-            tagRow.appendChild(s);
-          }
-          a.appendChild(tagRow);
-        }
-
-        a.appendChild(title);
-        a.appendChild(idLine);
-        a.appendChild(meta);
-        li.appendChild(a);
-        els.docList.appendChild(li);
-      }
+    // filtered list (q + selected tag)
+    try {
+      const res = await Api.listDocuments(currentFilters());
+      renderDocList(res.documents || []);
     } catch (err) {
       els.docList.innerHTML = '';
       const li = document.createElement('li');
@@ -115,11 +255,23 @@
     clearTimeout(filterTimer);
     filterTimer = setTimeout(load, 200);
   }
+  function scheduleCloudOnly() {
+    // wildcard input only re-renders the cloud — no list fetch needed
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(() => {
+      if (cachedAllDocs) renderTagCloud(cachedAllDocs);
+    }, 150);
+  }
 
   ['input', 'change'].forEach((evt) => {
     els.filterQ.addEventListener(evt, scheduleLoad);
-    els.filterTag.addEventListener(evt, scheduleLoad);
   });
+  if (els.tagFilterInput) {
+    els.tagFilterInput.addEventListener('input', scheduleCloudOnly);
+  }
 
-  UserSwitcher.load().then(() => load());
+  UserSwitcher.load().then(() => {
+    syncUrl();
+    load();
+  });
 })();

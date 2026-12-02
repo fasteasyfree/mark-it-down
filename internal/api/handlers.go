@@ -3,6 +3,7 @@ package api
 
 import (
 	"encoding/json"
+	"sort"
 	"fmt"
 	"strconv"
 	"net/http"
@@ -305,6 +306,17 @@ func (h *Handlers) filteredDocuments(q url.Values) []map[string]any {
 
 func (h *Handlers) listDocuments(w http.ResponseWriter, r *http.Request) {
 	docs := h.filteredDocuments(r.URL.Query())
+	// most recently edited first
+	sort.Slice(docs, func(i, j int) bool {
+		ui, _ := docs[i]["updatedAt"].(string)
+		uj, _ := docs[j]["updatedAt"].(string)
+		if ui != uj {
+			return ui > uj
+		}
+		idI, _ := docs[i]["id"].(string)
+		idJ, _ := docs[j]["id"].(string)
+		return idI < idJ
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"documents": docs})
 }
 
