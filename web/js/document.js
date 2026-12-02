@@ -22,7 +22,7 @@
     titleInput: $('#doc-title-input'),
     lockChip: $('#lock-chip'),
     lockBanner: $('#lock-banner'),
-    textarea: $('#editor-textarea'),
+    editorRoot: $('#editor-root'),
     imagePrompt: $('#image-prompt'),
     imageDesc: $('#image-description'),
     imagePromptForm: $('#image-prompt-form'),
@@ -224,7 +224,7 @@
 
     // initialize the editor
     Editor.init({
-      textarea: els.textarea,
+      container: els.editorRoot,
       docId: state.currentId,
       onChange: onEditorChange,
       onError: (msg) => showBanner(msg, 'warn'),
@@ -1209,7 +1209,7 @@
       // keep body in sync only if the user isn't actively typing
       if (!state.isEditing && !state.viewingHistorical) {
         state.body = doc.body;
-        if (!els.textarea.matches(':focus')) {
+        if (!els.editorRoot.contains(document.activeElement)) {
           Editor.setValue(doc.body);
         }
       }

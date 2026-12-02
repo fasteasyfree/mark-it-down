@@ -1,24 +1,25 @@
-// EasyMDE wrapper (spec §2.2). Owns the editor lifecycle, the image-upload
-// flow, and the preview sanitizer. UI elements (prompts/banners) are
+// TOAST UI Editor wrapper (spec §2.2). Owns the editor lifecycle, the image-upload
+// flow, and the markdown/image-ref mapping. UI elements (prompts/banners) are
 // page-local — no browser popups (alert/prompt/confirm) are used anywhere.
 //
 // Public API (window.Editor):
-//   Editor.init({ textarea, docId, onChange, onError, onImagePromptShow,
+//   Editor.init({ container, docId, onChange, onError, onImagePromptShow,
 //                 onImagePromptHide, onImageError })
 //   Editor.ready
-//   Editor.getValue()
-//   Editor.setValue(text)
+//   Editor.getValue()          — canonical markdown (images/<id>.<ext>)
+//   Editor.setValue(text)      — canonical markdown
 //   Editor.setReadOnly(bool)
-//   Editor.toggleSideBySide? (not exposed — toolbar handles it)
 //   Editor.destroy()
-//   Editor.showImagePrompt(file) — from imageUploadFunction
 //   Editor.submitImageDescription(description) — from the inline form
 //   Editor.cancelImagePrompt()
 
 const Editor = (() => {
-  let instance = null;       // the EasyMDE instance
+  let instance = null;        // the Toast instance (editable editor or viewer)
+  let host = null;            // host element
+  let isViewer = false;       // true when `instance` is a read-only viewer
   let currentDocId = null;
-  let scratchEnabled = false;
+  let currentBody = '';       // canonical markdown currently shown
+
   let onChangeCb = null;
   let onErrorCb = null;
   let onImagePromptShowCb = null;
@@ -27,123 +28,51 @@ const Editor = (() => {
 
   // Pending upload state
   let pendingFile = null;
-  let pendingOnSuccess = null;
-  let pendingOnError = null;
+  let pendingCallback = null;
+  let changeSuppressed = false;
 
-  const ICON_MAP = {
-    bold: 'fa-solid fa-bold',
-    italic: 'fa-solid fa-italic',
-    strikethrough: 'fa-solid fa-strikethrough',
-    heading: 'fa-solid fa-heading',
-    'heading-1': 'fa-solid fa-heading',
-    'heading-2': 'fa-solid fa-heading',
-    'heading-3': 'fa-solid fa-heading',
-    code: 'fa-solid fa-code',
-    quote: 'fa-solid fa-quote-left',
-    'unordered-list': 'fa-solid fa-list-ul',
-    'ordered-list': 'fa-solid fa-list-ol',
-    'check-list': 'fa-solid fa-square-check',
-    link: 'fa-solid fa-link',
-    image: 'fa-solid fa-image',
-    'upload-image': 'fa-solid fa-file-import',
-    table: 'fa-solid fa-table',
-    'horizontal-rule': 'fa-solid fa-minus',
-    preview: 'fa-solid fa-eye',
-    'side-by-side': 'fa-solid fa-columns',
-    fullscreen: 'fa-solid fa-arrows-alt',
-  };
+  // imageId -> file extension, learned from the canonical markdown (images/<id>.<ext>)
+  const imageExtById = new Map();
 
-  const TOOLBAR = [
-    'bold', 'italic', 'strikethrough', 'heading-1', 'heading-2', 'heading-3',
-    '|', 'unordered-list', 'ordered-list', 'check-list', 'quote', 'code',
-    '|', 'link', 'upload-image', 'table', 'horizontal-rule',
-    '|', 'preview', 'side-by-side', 'fullscreen',
-  ];
+  const EDITOR_HEIGHT = '500px';
 
-  // --- preview sanitizer -------------------------------------------------
-  // Parses the rendered HTML and removes anything that can execute or
-  // escape the preview surface. DOM-based, never regex-based.
-  function sanitizeHTML(html) {
-    if (!html) return '';
-    const doc = document.implementation.createHTMLDocument('');
-    doc.body.innerHTML = html;
-    const walk = (node) => {
-      const toRemove = [];
-      for (const el of node.children || []) {
-        const tag = el.tagName.toLowerCase();
-        // remove dangerous or unsupported elements
-        if (['script', 'iframe', 'object', 'embed', 'form', 'input', 'button',
-             'select', 'textarea', 'option', 'svg', 'math', 'style', 'link',
-             'meta', 'base', 'frame', 'frameset', 'applet', 'noscript'].includes(tag)) {
-          el.remove();
-          continue;
-        }
-        // strip event handlers
-        for (const attr of [...el.attributes]) {
-          const name = attr.name.toLowerCase();
-          if (name.startsWith('on')) el.removeAttribute(attr.name);
-          // strip javascript: / data: uri attributes
-          if (['href', 'src', 'action', 'formaction', 'poster'].includes(name)) {
-            const v = attr.value.trim().toLowerCase();
-            if (v.startsWith('javascript:') || v.startsWith('data:') || v.startsWith('vbscript:')) {
-              el.removeAttribute(attr.name);
-            }
-          }
-        }
-        // disallow arbitrary remote images; only relative images/<id>.<ext>,
-        // and remap them to the API image route so the preview can render them
-        if (tag === 'img') {
-          const src = el.getAttribute('src') || '';
-          if (src && !/^images\/[A-Za-z0-9_.-]+\.(png|jpe?g|gif|webp)$/i.test(src)) {
-            el.removeAttribute('src');
-          } else if (src) {
-            const mapped = imagesPreviewHandler(src);
-            if (mapped && mapped !== src) el.setAttribute('src', mapped);
-          }
-          el.removeAttribute('srcset');
-        }
-        // disallow bare <a> targets that could navigate away from the doc
-        if (tag === 'a' && el.getAttribute('target')) {
-          el.setAttribute('target', '_blank');
-          el.setAttribute('rel', 'noopener noreferrer');
-        }
-        walk(el);
-      }
-      return toRemove;
-    };
-    walk(doc.body);
-    return doc.body.innerHTML;
+  // --- image-ref mapping ---------------------------------------------------
+  // Canonical storage: markdown uses "images/<imageId>.<ext>". Toast renders such
+  // refs as-is, which 404s — so display markdown maps those refs to the API image
+  // route (/api/documents/<id>/images/<imageId>). On save, the canonical form is
+  // recovered by inverting the mapping (extensions tracked in imageExtById).
+  function canonicalToDisplay(md) {
+    if (!md || !currentDocId) return md || '';
+    return md.replace(/images\/([A-Za-z0-9_-]+)\.(png|jpe?g|gif|webp)/gi, (m, id, ext) => {
+      imageExtById.set(id, ext.toLowerCase());
+      return `/api/documents/${encodeURIComponent(currentDocId)}/images/${encodeURIComponent(id)}`;
+    });
   }
 
-  // --- images in preview --------------------------------------------------
-  function imagesPreviewHandler(src) {
-    // map "images/<id>.<ext>" to the API image route (spec §5.3)
-    const match = /^images\/([A-Za-z0-9_.-]+)(?:\.([A-Za-z0-9]+))?$/.exec((src || '').trim());
-    if (!match || !currentDocId) return src;
-    const imageId = src.replace(/^images\//, '').replace(/\.[^.]+$/, '');
-    if (!imageId) return src;
-    return `/api/documents/${encodeURIComponent(currentDocId)}/images/${encodeURIComponent(imageId)}`;
+  function displayToCanonical(md) {
+    if (!md) return '';
+    return md.replace(/\/api\/documents\/[^/)]+\/images\/([A-Za-z0-9_-]+)/g, (m, id) => {
+      const ext = imageExtById.get(id) || 'png';
+      return `images/${id}.${ext}`;
+    });
   }
 
-  // --- upload flow ---------------------------------------------------------
-  function uploadImageFunction(file, onSuccess, onError) {
+  // --- upload flow ----------------------------------------------------------
+  function uploadImageFile(file, callback) {
     pendingFile = file;
-    pendingOnSuccess = onSuccess;
-    pendingOnError = onError;
+    pendingCallback = callback;
     if (onImagePromptShowCb) onImagePromptShowCb(file);
   }
 
   async function submitImageDescription(description) {
     const file = pendingFile;
-    const onSuccess = pendingOnSuccess;
-    const onError = pendingOnError;
+    const callback = pendingCallback;
     pendingFile = null;
-    pendingOnSuccess = null;
-    pendingOnError = null;
-    if (!file || !onSuccess) return;
+    pendingCallback = null;
+    if (!file || !callback) return;
     const desc = (description || '').trim();
     if (!desc) {
-      if (onError) onError('Image description is required.');
+      if (onErrorCb) onErrorCb('Image description is required.');
       if (onImageErrorCb) onImageErrorCb('Image description is required.');
       if (onImagePromptHideCb) onImagePromptHideCb();
       return;
@@ -162,114 +91,149 @@ const Editor = (() => {
       }
       const imageId = data.imageId;
       const ext = (file.name.split('.').pop() || 'png').toLowerCase();
-      onSuccess(`images/${imageId}.${ext}`);
+      imageExtById.set(imageId, ext);
+      const apiUrl = `/api/documents/${encodeURIComponent(currentDocId)}/images/${encodeURIComponent(imageId)}`;
+      callback(apiUrl, desc);
       if (onImagePromptHideCb) onImagePromptHideCb();
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
-      if (onError) onError(msg);
+      if (onErrorCb) onErrorCb(msg);
       if (onImageErrorCb) onImageErrorCb(msg);
-      // keep the prompt open? no — hide it; the error is shown in the banner.
       if (onImagePromptHideCb) onImagePromptHideCb();
     }
   }
 
   function cancelImagePrompt() {
-    const hadPending = !!pendingOnSuccess;
-    const onErr = pendingOnError;
+    const hadPending = !!pendingCallback;
     pendingFile = null;
-    pendingOnSuccess = null;
-    pendingOnError = null;
-    if (hadPending && onErr) onErr('Image upload cancelled.');
+    pendingCallback = null;
+    if (hadPending && onErrorCb) onErrorCb('Image upload cancelled.');
     if (onImagePromptHideCb) onImagePromptHideCb();
   }
 
-  // --- lifecycle -----------------------------------------------------------
+  // --- instance lifecycle ----------------------------------------------------
+  function destroyInstance() {
+    if (instance) {
+      try { instance.destroy(); } catch (_) {}
+      instance = null;
+    }
+    isViewer = false;
+  }
+
+  function createViewer() {
+    instance = toastui.Editor.factory({
+      el: host,
+      viewer: true,
+      initialValue: canonicalToDisplay(currentBody),
+      usageStatistics: false,
+    });
+    isViewer = true;
+  }
+
+  function createEditor() {
+    changeSuppressed = true;
+    instance = new toastui.Editor({
+      el: host,
+      height: EDITOR_HEIGHT,
+      initialEditType: 'wysiwyg',
+      previewStyle: 'vertical',
+      initialValue: canonicalToDisplay(currentBody),
+      placeholder: 'Write your document…',
+      usageStatistics: false,
+    });
+    isViewer = false;
+    instance.on('change', () => {
+      if (changeSuppressed) return;
+      let value;
+      try { value = displayToCanonical(instance.getMarkdown()); } catch (_) { return; }
+      if (value === currentBody) return;
+      currentBody = value;
+      if (onChangeCb) onChangeCb(value);
+    });
+    instance.addHook('addImageBlobHook', (file, callback) => uploadImageFile(file, callback));
+    // After the editor settles, re-sync the canonical body to its own
+    // serialization so later dirty-tracking compares like-for-like. Changes
+    // arriving in the settle window are ignored.
+    setTimeout(() => {
+      changeSuppressed = false;
+      try {
+        const readBack = displayToCanonical(instance.getMarkdown());
+        if (typeof readBack === 'string') currentBody = readBack;
+      } catch (_) {}
+    }, 60);
+  }
+
   function init(opts) {
-    if (!opts || !opts.textarea) throw new Error('Editor.init: textarea required');
-    destroy();
+    if (!opts || !opts.container) throw new Error('Editor.init: container required');
+    destroyInstance();
+    imageExtById.clear();
     currentDocId = opts.docId || null;
+    currentBody = '';
+    changeSuppressed = false;
+    host = opts.container;
     onChangeCb = opts.onChange || null;
     onErrorCb = opts.onError || null;
     onImagePromptShowCb = opts.onImagePromptShow || null;
     onImagePromptHideCb = opts.onImagePromptHide || null;
     onImageErrorCb = opts.onImageError || (() => {});
     pendingFile = null;
-    pendingOnSuccess = null;
-    pendingOnError = null;
+    pendingCallback = null;
 
-    instance = new EasyMDE({
-      element: opts.textarea,
-      autoDownloadFontAwesome: false,
-      autofocus: false,
-      forceSync: false,
-      spellChecker: true,
-      lineWrapping: true,
-      lineNumbers: false,
-      placeholder: 'Write your document…',
-      minHeight: '420px',
-      previewImagesInEditor: true,
-      imagesPreviewHandler: imagesPreviewHandler,
-      promptURLs: false,
-      uploadImage: true,
-      imageMaxSize: 20 * 1024 * 1024,
-      imageAccept: 'image/png, image/jpeg, image/gif, image/webp',
-      imageUploadFunction: uploadImageFunction,
-      imageTexts: {
-        sbInit: 'Drop image, paste it, or browse to upload.',
-        sbOnDragEnter: 'Drop image to upload it.',
-        sbOnDrop: 'Uploading image…',
-        sbProgress: 'Uploading: #progress#%',
-        sbOnUploaded: 'Uploaded #image_name#',
-      },
-      autosave: null,
-      status: ['lines', 'words', 'cursor'],
-      toolbar: TOOLBAR,
-      toolbarTips: true,
-      iconClassMap: ICON_MAP,
-      errorCallback: (msg) => { if (onErrorCb) onErrorCb(msg); },
-      renderingConfig: {
-        sanitizerFunction: sanitizeHTML,
-        singleLineBreaks: true,
-      },
-    });
-
-    instance.codemirror.on('change', () => {
-      if (onChangeCb) onChangeCb(instance.value());
-    });
-
+    // start read-only; applyLockUI takes over from here
+    createViewer();
     return instance;
+  }
+
+  function setValue(v) {
+    currentBody = (v == null ? '' : v);
+    if (!instance) return;
+    if (isViewer) {
+      // viewer is immutable — recreate with the new content
+      destroyInstance();
+      createViewer();
+      return;
+    }
+    changeSuppressed = true;
+    try {
+      if (typeof instance.setMarkdown === 'function') {
+        instance.setMarkdown(canonicalToDisplay(currentBody));
+      } else if (typeof instance.setHTML === 'function') {
+        instance.setHTML(canonicalToDisplay(currentBody));
+      }
+    } finally {
+      changeSuppressed = false;
+    }
+    // re-sync the canonical body to the editor's own serialization so the
+    // dirty-tracking compares like-for-like
+    try {
+      const readBack = displayToCanonical(instance.getMarkdown());
+      if (typeof readBack === 'string') currentBody = readBack;
+    } catch (_) {}
+  }
+
+  function getValue() {
+    if (!instance) return currentBody;
+    if (isViewer) return currentBody;
+    try {
+      return displayToCanonical(instance.getMarkdown());
+    } catch (_) {
+      return currentBody;
+    }
+  }
+
+  function setReadOnly(bool) {
+    if (bool === isViewer) return;
+    currentBody = getValue();
+    destroyInstance();
+    if (bool) createViewer();
+    else createEditor();
   }
 
   function setDocId(id) { currentDocId = id || null; }
 
-  function destroy() {
-    if (instance) {
-      try { instance.toTextArea(); } catch (_) {}
-      try { instance.cleanup(); } catch (_) {}
-      instance = null;
-    }
-    pendingFile = null;
-    pendingOnSuccess = null;
-    pendingOnError = null;
-  }
-
-  function getValue() { return instance ? instance.value() : ''; }
-  function setValue(v) { if (instance) instance.value(v == null ? '' : v); }
-
-  function setReadOnly(bool) {
-    if (!instance) return;
-    const cm = instance.codemirror;
-    if (cm) {
-      cm.setOption('readOnly', bool ? 'nocursor' : false);
-      if (bool) {
-        cm.refresh();
-      }
-    }
-  }
-
   return {
     init,
-    destroy,
+    destroy: destroyInstance,
     getValue,
     setValue,
     setReadOnly,
@@ -277,5 +241,6 @@ const Editor = (() => {
     submitImageDescription,
     cancelImagePrompt,
     getInstance: () => instance,
+    get readiness() { return !!instance; },
   };
 })();

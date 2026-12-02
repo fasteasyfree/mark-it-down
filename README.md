@@ -6,7 +6,7 @@ safe locking.
 
 See `../notes/technical-spec.md` for the full specification,
 `../notes/development-plan.md` for the original build plan, and
-`../notes/development-plan-v2.md` for the EasyMDE WYSIWYG plan.
+`../notes/development-plan-v2.md` for the WYSIWYG editor plan.
 
 ## Build
 
@@ -24,7 +24,7 @@ go build -o markitdown ./cmd/server
 
 `../deploy/` — a sibling folder of this repository — holds the isolated test
 build: its own binary (`markitdown`), config (`conf/config.json`), library
-folder, database, and a synced `web/` copy. Nothing EasyMDE- or web-related is
+folder, database, and a synced `web/` copy. Nothing editor- or web-related is
 edited directly in `deploy/`; `web/` is always the source of truth.
 
 Sync + rebuild from the main repository root:
@@ -48,7 +48,7 @@ cd ../deploy && ./markitdown -config conf/config.json
 - Frontend (`web/`, no build step): two page-types —
   - **Homepage** (`index.html`): document selection with debounced
     filter/search (q/status/tag) — click through to the document page.
-  - **Document page** (`document.html`): EasyMDE 2.21.0 (vendored, no CDN)
+  - **Document page** (`document.html`): TOAST UI Editor v3.2.3 (vendored, no CDN)
     with a full toolbar, inline image-upload flow with a required description
     (no browser popups anywhere), sanitized preview, document creation (new
     mode), checkout-gated editing (scratch sync, commit with required comment,
@@ -65,6 +65,6 @@ cd ../deploy && ./markitdown -config conf/config.json
 - Lock-confirmation flow (`/lock/confirm`, polling-based notification) is
   specified but not yet wired in the UI.
 - The `imagesPreviewHandler` maps relative image paths to the API image route;
-  drag-drop/paste upload works via EasyMDE's upload button/flow.
+  drag-drop/paste upload works via the editor's upload flow.
 - Editor is not keyboard-optimized (arrow-key navigation within the toolbar is
   not custom). Basic Tab/focus order works.

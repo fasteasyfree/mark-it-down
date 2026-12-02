@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sym01/htmlsanitizer"
 )
 
 func writeDoc(t *testing.T, content string) (Document, string) {
@@ -123,4 +125,52 @@ func tinyPNG(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+func TestHTMLSanitizesRenderedBody(t *testing.T) {
+	// Markdown with a dangerous link target: goldmark neutralizes it (href=""),
+	// and the sanitizer strips any residual dangerous constructs.
+	doc, _ := writeDoc(t, "# T\n\n[bad](javascript:alert(1))\n\n[good](/docs/ok)\n\n![pic](images/x.png)")
+	data, _, _, err := HTML(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(data)
+	if strings.Contains(body, "<script") || strings.Contains(body, "alert(") {
+		t.Error("script/event-handler content survived sanitization")
+	}
+	if strings.Contains(body, "javascript:") {
+		t.Error("javascript: URL survived sanitization")
+	}
+	if !strings.Contains(body, `href="/docs/ok"`) {
+		t.Error("safe link href missing")
+	}
+}
+
+// TestSanitizerDefaultAllowList documents the sanitizer policy applied to the
+// rendered body (the default allowlist, no custom tags/attrs).
+func TestSanitizerDefaultAllowList(t *testing.T) {
+	in := `<h1 onclick="evil()">Title</h1><script>alert(1)</script><img src="images/x.png" onerror="evil()"><a href="javascript:evil()">bad</a><a href="/docs/ok" rel="noopener">good</a>`
+	got, err := htmlsanitizer.SanitizeString(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, "<script") {
+		t.Error("script survived")
+	}
+	if strings.Contains(got, "onclick") || strings.Contains(got, "onerror") {
+		t.Error("event handlers survived")
+	}
+	if strings.Contains(got, "javascript:") {
+		t.Error("javascript: URL survived")
+	}
+	if !strings.Contains(got, "/docs/ok") || !strings.Contains(got, "good") {
+		t.Error("safe link lost")
+	}
+	if !strings.Contains(got, "<h1") || !strings.Contains(got, "Title") {
+		t.Error("heading lost")
+	}
+	if !strings.Contains(got, `<img src="images/x.png"`) {
+		t.Error("image lost")
+	}
 }

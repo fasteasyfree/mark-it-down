@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sym01/htmlsanitizer"
 	"github.com/yuin/goldmark"
 )
 
@@ -127,7 +128,14 @@ func HTML(doc Document) ([]byte, string, string, error) {
 	if err := goldmark.Convert([]byte(doc.Body), &html); err != nil {
 		return nil, "", "", fmt.Errorf("render markdown: %w", err)
 	}
-	body := inlineImages(html.String(), doc, images)
+	// Sanitize the rendered body with the shared allowlist before wrapping it
+	// in the HTML shell (data:-inlined images are added afterwards, so they
+	// never pass through the sanitizer).
+	sanitized, err := htmlsanitizer.SanitizeString(html.String())
+	if err != nil {
+		return nil, "", "", fmt.Errorf("sanitize rendered HTML: %w", err)
+	}
+	body := inlineImages(sanitized, doc, images)
 	full := htmlShell(doc.Title, body)
 	return []byte(full), name + ".html", "text/html; charset=utf-8", nil
 }

@@ -1,2 +1,2 @@
-easymde v2.21.0 (MIT)
+toast-ui-editor v3.2.3 (MIT)
 font-awesome 7.3.1 (CC BY 4.0 icons, SIL OFL 1.1 fonts, MIT code)

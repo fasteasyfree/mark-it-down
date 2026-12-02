@@ -1,4 +1,4 @@
-/* Mark It Down — app shell styles (EasyMDE is themed separately) */
+/* Mark It Down — app shell styles (TOAST UI Editor is themed separately) */
 
 * { box-sizing: border-box; }
 
@@ -294,10 +294,9 @@ body {
 .lock-banner:empty { display: none; }
 
 .editor-frame { position: relative; }
-/* the original plain textarea is hidden by EasyMDE at runtime; keep it hidden
-   even before that (and on restore). Do NOT hide .CodeMirror's inner textarea —
-   that is the actual input and must stay focusable. */
-#editor-textarea { display: none; }
+#editor-root { min-height: 500px; }
+#editor-root .tui-editor-main { border: 1px solid var(--border); border-radius: 4px; }
+#editor-root .ProseMirror[contenteditable="true"] { min-height: 440px; }
 
 .image-prompt {
   position: absolute;

@@ -1,0 +1,1 @@
+TOAST UI Editor v3.2.3 (MIT)
