@@ -40,6 +40,10 @@
     btnLock: $('#btn-lock'),
     btnUnlock: $('#btn-unlock'),
     tagChips: $('#tag-chips'),
+    tagForm: $('#tag-form'),
+    commitCard: $('#side-commit-card'),
+    sidebarToggle: $('#btn-sidebar'),
+    sidebarScrim: $('#sidebar-scrim'),
     tagInput: $('#tag-input'),
     tagAdd: $('#tag-add-btn'),
     metaId: $('#meta-id'),
@@ -501,6 +505,12 @@
     els.btnLock.hidden = true;
     els.btnUnlock.hidden = false;
     Editor.setReadOnly(false);
+    // checkout-gated management UI — show immediately (this branch is hit
+    // directly by acquireLock, bypassing the applyLockUI wrapper)
+    if (els.tagForm) els.tagForm.hidden = false;
+    if (els.commitCard) els.commitCard.hidden = false;
+    // reflect editing state in CSS (body.is-editing) — same as the wrapper
+    setEditingClass();
     updateCommitButton();
   }
 
@@ -1271,6 +1281,24 @@
     setTimeout(() => { location.href = '/'; }, 1200);
   }
 
+  // ---- mobile sidebar drawer (hamburger) ----
+  function setSidebarOpen(open) {
+    document.body.classList.toggle('sidebar-open', open);
+    if (els.sidebarScrim) els.sidebarScrim.hidden = !open;
+    if (els.sidebarToggle) els.sidebarToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  if (els.sidebarToggle) {
+    els.sidebarToggle.addEventListener('click', () => {
+      setSidebarOpen(!document.body.classList.contains('sidebar-open'));
+    });
+  }
+  if (els.sidebarScrim) {
+    els.sidebarScrim.addEventListener('click', () => setSidebarOpen(false));
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.body.classList.contains('sidebar-open')) setSidebarOpen(false);
+  });
+
   if (typeof window.UserSwitcher !== 'undefined') {
     window.UserSwitcher.load().then(initApp).catch(initApp);
   } else {
@@ -1290,6 +1318,10 @@
     els.tagInput.disabled = !state.isEditing;
     els.tagAdd.disabled = !state.isEditing;
     els.titleInput.readOnly = !state.isEditing;
+    // tags form only while checked out — tags always display
+    if (els.tagForm) els.tagForm.hidden = !state.isEditing;
+    // commit + delete live in a card that only appears while checked out
+    if (els.commitCard) els.commitCard.hidden = !state.isEditing;
     // Delete is destructive — only enabled while we hold the checkout.
     els.btnDelete.disabled = !state.isEditing;
     if (!state.isEditing) {

@@ -4,12 +4,24 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Mark It Down — Documents</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="/logo.png">
   <link rel="stylesheet" href="/css/app.css">
+  <script>
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem('mdk-theme'); } catch (_) {}
+    if (!t) t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+    document.documentElement.dataset.theme = t;
+  })();
+  </script>
+
 </head>
 <body class="page-home">
   <header class="app-header">
-    <a class="brand" href="/"><span class="brand-mark"></span> Mark It Down</a>
+    <a class="brand" href="/"><img class="brand-logo" src="/logo.png" alt="Mark It Down logo"> Mark It Down</a>
     <div class="header-user">
+      <button id="theme-toggle" class="btn btn-ghost theme-toggle" type="button" aria-label="Switch to light mode" title="Switch to light mode"><i class="fa-solid fa-sun" aria-hidden="true"></i></button>
       <select id="user-switcher" class="user-switcher" aria-label="Switch dev user"></select>
       <span id="user-role-chip" class="chip chip-role" hidden></span>
       <a class="btn btn-primary" href="/document.html?new=1">+ New document</a>
@@ -36,6 +48,7 @@
 
   <script src="/js/api.js"></script>
   <script src="/js/user.js"></script>
+  <script src="/js/theme.js"></script>
   <script src="/js/home.js"></script>
 </body>
 </html>

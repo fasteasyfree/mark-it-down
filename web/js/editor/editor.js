@@ -34,7 +34,25 @@ const Editor = (() => {
   // imageId -> file extension, learned from the canonical markdown (images/<id>.<ext>)
   const imageExtById = new Map();
 
-  const EDITOR_HEIGHT = '500px';
+  let resizeBound = false;
+
+  function currentFrameHeight() {
+    const frame = host ? host.parentElement : null;
+    if (!frame) return 500;
+    const h = Math.floor(frame.getBoundingClientRect().height);
+    return Math.max(320, h);
+  }
+
+  function syncHeight() {
+    if (!instance || !host || isViewer) return;
+    try { instance.setHeight(currentFrameHeight() + 'px'); } catch (_) {}
+  }
+
+  function bindResize() {
+    if (resizeBound) return;
+    resizeBound = true;
+    window.addEventListener('resize', () => syncHeight());
+  }
 
   // --- image-ref mapping ---------------------------------------------------
   // Canonical storage: markdown uses "images/<imageId>.<ext>". Toast renders such
@@ -117,10 +135,14 @@ const Editor = (() => {
       try { instance.destroy(); } catch (_) {}
       instance = null;
     }
+    if (host) host.style.height = '';
     isViewer = false;
   }
 
   function createViewer() {
+    // No explicit height — the read-only pane wraps the document naturally
+    // and the page scrolls (see `body:not(.is-editing)` in app.css).
+    if (host) host.style.height = '';
     instance = toastui.Editor.factory({
       el: host,
       viewer: true,
@@ -134,7 +156,7 @@ const Editor = (() => {
     changeSuppressed = true;
     instance = new toastui.Editor({
       el: host,
-      height: EDITOR_HEIGHT,
+      height: currentFrameHeight() + 'px',
       initialEditType: 'wysiwyg',
       previewStyle: 'vertical',
       initialValue: canonicalToDisplay(currentBody),
@@ -151,6 +173,8 @@ const Editor = (() => {
       if (onChangeCb) onChangeCb(value);
     });
     instance.addHook('addImageBlobHook', (file, callback) => uploadImageFile(file, callback));
+    bindResize();
+    requestAnimationFrame(() => syncHeight());
     // After the editor settles, re-sync the canonical body to its own
     // serialization so later dirty-tracking compares like-for-like. Changes
     // arriving in the settle window are ignored.

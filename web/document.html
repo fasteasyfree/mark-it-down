@@ -4,16 +4,29 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Mark It Down — Document</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="/logo.png">
   <link rel="stylesheet" href="/vendor/font-awesome/css/all.min.css">
   <link rel="stylesheet" href="/vendor/toast-ui-editor/toastui-editor.min.css">
   <link rel="stylesheet" href="/css/app.css">
+  <script>
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem('mdk-theme'); } catch (_) {}
+    if (!t) t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+    document.documentElement.dataset.theme = t;
+  })();
+  </script>
+
   <script src="/vendor/toast-ui-editor/toastui-editor-all.min.js"></script>
 </head>
 <body class="page-doc">
   <header class="app-header">
-    <a class="brand" href="/"><span class="brand-mark"></span> Mark It Down</a>
+    <a class="brand" href="/"><img class="brand-logo" src="/logo.png" alt="Mark It Down logo"> Mark It Down</a>
     <nav class="header-nav">
       <a class="btn btn-ghost" href="/">← All documents</a>
+      <button id="btn-sidebar" class="btn btn-ghost sidebar-toggle" type="button" aria-expanded="false" aria-controls="doc-side">☰ Management</button>
+      <button id="theme-toggle" class="btn btn-ghost theme-toggle" type="button" aria-label="Switch to light mode" title="Switch to light mode"><i class="fa-solid fa-sun" aria-hidden="true"></i></button>
       <select id="user-switcher" class="user-switcher" aria-label="Switch dev user"></select>
       <span id="user-role-chip" class="chip chip-role" hidden></span>
     </nav>
@@ -81,7 +94,7 @@
 
         </div>
 
-        <aside class="doc-side" aria-label="Document management">
+        <aside id="doc-side" class="doc-side" aria-label="Document management">
           <div class="side-card">
             <h3 class="side-title">Checkout</h3>
             <span id="lock-state" class="lock-state" role="status"></span>
@@ -93,9 +106,22 @@
             </div>
             <p class="muted-sm">Editing, scratch-save, commits, tags, history restores and delete all require a checkout.</p>
             <p id="release-warning" class="release-warning" hidden></p>
-          </div>
 
-          <div class="side-card">
+            <h3 class="side-title">Tags</h3>
+            <div id="tag-chips" class="tag-chips"></div>
+            <div id="tag-form" class="tag-add" hidden>
+              <input id="tag-input" type="search" placeholder="Add tag + Enter" maxlength="40" aria-label="Add tag" autocomplete="off">
+              <button id="tag-add-btn" type="button" class="btn btn-outline btn-sm">Add</button>
+            </div>
+
+            <h3 class="side-title">Details</h3>
+            <dl class="meta-dl">
+              <div><dt>ID</dt><dd id="meta-id"></dd></div>
+              <div><dt>Created</dt><dd id="meta-created"></dd></div>
+              <div><dt>Updated</dt><dd id="meta-updated"></dd></div>
+              <div><dt>By</dt><dd id="meta-by"></dd></div>
+            </dl>
+
             <h3 class="side-title">Download</h3>
             <p class="muted-sm">Download the committed document (any state).</p>
             <div class="download-row">
@@ -106,28 +132,12 @@
               <button id="btn-download" type="button" class="btn btn-outline btn-sm">Download</button>
             </div>
             <p id="download-note" class="muted-sm"></p>
+
+            <h3 class="side-title">Version history</h3>
+            <ul id="history-list" class="history-list"></ul>
           </div>
 
-          <div class="side-card">
-            <h3 class="side-title">Tags</h3>
-            <div id="tag-chips" class="tag-chips"></div>
-            <div class="tag-add">
-              <input id="tag-input" type="search" placeholder="Add tag + Enter" maxlength="40" aria-label="Add tag" autocomplete="off">
-              <button id="tag-add-btn" type="button" class="btn btn-outline btn-sm">Add</button>
-            </div>
-          </div>
-
-          <div class="side-card">
-            <h3 class="side-title">Details</h3>
-            <dl class="meta-dl">
-              <div><dt>ID</dt><dd id="meta-id"></dd></div>
-              <div><dt>Created</dt><dd id="meta-created"></dd></div>
-              <div><dt>Updated</dt><dd id="meta-updated"></dd></div>
-              <div><dt>By</dt><dd id="meta-by"></dd></div>
-            </dl>
-          </div>
-
-          <div class="side-card side-commit">
+          <div class="side-card side-commit" id="side-commit-card" hidden>
             <h3 class="side-title">Commit changes</h3>
             <p class="muted-sm">Scratch syncs automatically while checked out. Commit to publish a version.</p>
             <span id="scratch-state" class="scratch-state" aria-live="polite"></span>
@@ -135,21 +145,17 @@
               <textarea id="commit-comment" rows="2" maxlength="500" placeholder="Describe this change (required)…"></textarea>
               <button id="btn-commit" type="submit" class="btn btn-primary" disabled title="Hold the checkout to commit">Commit</button>
             </form>
-          </div>
-
-          <div class="side-card">
-            <h3 class="side-title">Version history</h3>
-            <ul id="history-list" class="history-list"></ul>
-          </div>
-
-          <div class="side-card side-danger">
-            <button id="btn-delete" class="btn btn-danger" disabled>Delete document</button>
-            <button id="btn-delete-confirm" class="btn btn-danger btn-confirm" hidden>Confirm delete</button>
+            <div class="side-danger">
+              <button id="btn-delete" class="btn btn-danger" disabled>Delete document</button>
+              <button id="btn-delete-confirm" class="btn btn-danger btn-confirm" hidden>Confirm delete</button>
+            </div>
           </div>
         </aside>
       </div>
     </div>
   </main>
+
+  <div id="sidebar-scrim" class="sidebar-scrim" hidden></div>
 
   <div id="force-unlock-overlay" class="force-unlock-overlay" hidden role="alertdialog" aria-modal="true" aria-labelledby="force-unlock-title">
     <div class="force-unlock-card">
@@ -164,6 +170,7 @@
   <script src="/js/api.js"></script>
   <script src="/js/user.js"></script>
   <script src="/js/editor/editor.js"></script>
+  <script src="/js/theme.js"></script>
   <script src="/js/document.js"></script>
 </body>
 </html>
