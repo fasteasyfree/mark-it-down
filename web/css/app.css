@@ -281,6 +281,7 @@ body {
   gap: 8px;
 }
 .recent-card {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -312,6 +313,63 @@ body {
 .recent-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .recent-title { font-size: 12.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .recent-date { font-size: 11px; color: var(--muted); }
+
+/* hover preview — larger thumbnail + title, tags, and full timestamp */
+.recent-preview {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 260px;
+  max-width: min(340px, calc(100vw - 48px));
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  text-align: left;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-6px);
+  transition: opacity 0.12s ease, transform 0.12s ease, visibility 0.12s ease;
+}
+/* bridge so the hover isn't lost in the 10px gap */
+.recent-preview::before {
+  content: "";
+  position: absolute;
+  top: -12px;
+  left: 0;
+  right: 0;
+  height: 12px;
+}
+.recent-card:hover .recent-preview,
+.recent-card:focus .recent-preview,
+.recent-card:focus-within .recent-preview {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+.recent-preview-thumb {
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-tint);
+  color: var(--link);
+  font-size: 22px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.recent-preview-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.recent-preview-title { font-size: 13.5px; font-weight: 650; line-height: 1.3; }
+.recent-preview-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.recent-preview-when { font-size: 11px; color: var(--muted); }
 
 .tag-section { margin: 14px 0 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
 .tag-section-summary { padding: 10px 14px; cursor: pointer; user-select: none; list-style: none; }
@@ -365,6 +423,20 @@ body {
   background: var(--chip-info-bg);
   color: var(--chip-info-text);
   border: 1px solid var(--chip-info-border);
+}
+/* selectable tag pills on document list entries */
+.doc-tags .tag-chip {
+  cursor: pointer;
+  font-family: inherit;
+  user-select: none;
+  transition: filter 0.15s ease, border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.doc-tags .tag-chip:hover { filter: brightness(1.06); border-color: var(--accent); }
+.doc-tags .tag-chip.is-active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-color: var(--accent);
+  font-weight: 700;
 }
 .tag-chip .tag-remove {
   border: none;

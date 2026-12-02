@@ -19,7 +19,10 @@ const Api = {
   listDocuments(filter = {}) {
     const qs = new URLSearchParams();
     if (filter.q) qs.set('q', filter.q);
-    if (filter.tag) qs.set('tag', filter.tag);
+    if (filter.tag) qs.append('tag', filter.tag);
+    if (Array.isArray(filter.tags)) {
+      for (const t of filter.tags) if (t) qs.append('tag', t);
+    }
     if (filter.author) qs.set('author', filter.author);
     if (filter.from) qs.set('from', filter.from);
     if (filter.to) qs.set('to', filter.to);

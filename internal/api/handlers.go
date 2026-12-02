@@ -269,7 +269,7 @@ func firstParagraph(body string) string {
 func (h *Handlers) filteredDocuments(q url.Values) []map[string]any {
 	src := h.searchableDocs()
 	filters := search.Filters{
-		Tag:    q.Get("tag"),
+		Tags:   q["tag"],
 		Author: q.Get("author"),
 		After:  q.Get("from"),
 		Before: q.Get("to"),

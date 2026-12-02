@@ -24,7 +24,7 @@ type Doc struct {
 
 // Filters describes a metadata filter request (spec §8).
 type Filters struct {
-	Tag    string   // single tag (exact, case-insensitive)
+	Tags   []string // any of these tags matches (exact, case-insensitive)
 	Author string   // matches any author (case-insensitive)
 	After  string   // inclusive lower bound on UpdatedAt (lexicographic)
 	Before string   // inclusive upper bound
@@ -32,11 +32,16 @@ type Filters struct {
 
 // MatchesFilters reports whether the doc satisfies the filter set.
 func MatchesFilters(d Doc, f Filters) bool {
-	if f.Tag != "" {
+	if len(f.Tags) > 0 {
 		match := false
-		for _, t := range d.Tags {
-			if strings.EqualFold(t, f.Tag) {
-				match = true
+		for _, sel := range f.Tags {
+			for _, t := range d.Tags {
+				if strings.EqualFold(t, sel) {
+					match = true
+					break
+				}
+			}
+			if match {
 				break
 			}
 		}

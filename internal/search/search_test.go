@@ -13,7 +13,7 @@ func sampleDocs() []Doc {
 }
 
 func TestFilterByTag(t *testing.T) {
-	got := Search(sampleDocs(), Filters{Tag: "onboarding"}, "")
+	got := Search(sampleDocs(), Filters{Tags: []string{"onboarding"}}, "")
 	if len(got) != 1 || got[0].ID != "doc-a" {
 		t.Fatalf("got %v", got)
 	}
@@ -75,5 +75,16 @@ func TestAuthorFilter(t *testing.T) {
 	got := Search(docs, Filters{Author: "alice"}, "")
 	if len(got) != 1 || got[0].ID != "doc-a" {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestFilterByMultipleTags(t *testing.T) {
+	got := Search(sampleDocs(), Filters{Tags: []string{"onboarding", "projects"}}, "")
+	if len(got) != 2 {
+		t.Fatalf("expected 2 docs (union), got %v", got)
+	}
+	got = Search(sampleDocs(), Filters{Tags: []string{"onboarding", "notes"}}, "")
+	if len(got) != 2 {
+		t.Fatalf("expected 2 docs (union), got %v", got)
 	}
 }

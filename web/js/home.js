@@ -22,9 +22,9 @@
   let filterTimer = null;
   let cachedAllDocs = null;  // last unfiltered list (drives cloud + recent)
 
-  // selected tag (synced to the URL query string)
+  // selected tags (synced to the URL query string)
   const url = new URL(window.location.href);
-  let selectedTag = (url.searchParams.get('tag') || '').trim();
+  let selectedTags = url.searchParams.getAll('tag').map((t) => t.trim()).filter(Boolean);
 
   function showBanner(msg, kind) {
     els.banner.hidden = false;
@@ -36,25 +36,35 @@
   function currentFilters() {
     return {
       q: els.filterQ.value.trim(),
-      tag: selectedTag,
+      tags: selectedTags.slice(),
     };
   }
 
   function hasFilters() {
     const f = currentFilters();
-    return !!(f.q || f.tag);
+    return !!(f.q || f.tags.length);
   }
 
   // --- URL sync (bookmarkable tag filter) ---
   function syncUrl() {
     const u = new URL(window.location.href);
-    if (selectedTag) u.searchParams.set('tag', selectedTag);
-    else u.searchParams.delete('tag');
+    u.searchParams.delete('tag');
+    for (const t of selectedTags) u.searchParams.append('tag', t);
     history.replaceState({}, '', u.pathname + (u.search ? '?' + u.searchParams.toString() : '') + u.hash);
   }
 
-  function selectTag(tag) {
-    selectedTag = (tag || '').trim();
+  function isSelected(tag) {
+    return selectedTags.some((t) => t.toLowerCase() === (tag || '').toLowerCase());
+  }
+
+  function toggleTag(tag) {
+    tag = (tag || '').trim();
+    if (!tag) return;
+    if (isSelected(tag)) {
+      selectedTags = selectedTags.filter((t) => t.toLowerCase() !== tag.toLowerCase());
+    } else {
+      selectedTags.push(tag);
+    }
     syncUrl();
     load();
   }
@@ -121,6 +131,27 @@
       if (when.textContent) meta.appendChild(when);
       a.appendChild(thumb);
       a.appendChild(meta);
+
+      // hover preview: larger thumbnail + title, tags, full timestamp
+      const preview = el('span', 'recent-preview');
+      preview.setAttribute('aria-hidden', 'true');
+      const previewThumb = el('span', 'recent-preview-thumb', (entry.title || entry.id || '?').trim()[0].toUpperCase());
+      const previewBody = el('span', 'recent-preview-body');
+      previewBody.appendChild(el('span', 'recent-preview-title', doc ? (doc.title || doc.id) : (entry.title || entry.id)));
+      const docTags = (doc && doc.tags) || [];
+      if (docTags.length) {
+        const tagsWrap = el('span', 'recent-preview-tags');
+        for (const t of docTags) tagsWrap.appendChild(el('span', 'tag-chip tag-chip-sm', t));
+        previewBody.appendChild(tagsWrap);
+      }
+      if (updatedAt) {
+        const d = new Date(updatedAt);
+        const ts = !isNaN(d) ? d.toLocaleString() : updatedAt;
+        previewBody.appendChild(el('span', 'recent-preview-when', `Edited ${ts}`));
+      }
+      preview.appendChild(previewThumb);
+      preview.appendChild(previewBody);
+      a.appendChild(preview);
       list.appendChild(a);
     }
     section.hidden = false;
@@ -149,11 +180,11 @@
       const btn = el('button', 'tag-cloud-item');
       btn.type = 'button';
       btn.textContent = `${tag} ×${count}`;
-      const active = tag.toLowerCase() === selectedTag.toLowerCase();
+      const active = isSelected(tag);
       if (active) btn.classList.add('is-active');
       btn.setAttribute('aria-pressed', String(active));
       btn.addEventListener('click', () => {
-        selectTag(active ? '' : tag);
+        toggleTag(tag);
       });
       els.tagCloud.appendChild(btn);
     }
@@ -207,7 +238,24 @@
         for (const tag of doc.tags) {
           const s = document.createElement('span');
           s.className = 'tag-chip tag-chip-sm';
+          s.role = 'button';
+          s.tabIndex = 0;
           s.textContent = tag;
+          s.title = `Filter by “${tag}”`;
+          s.setAttribute('aria-pressed', String(isSelected(tag)));
+          if (isSelected(tag)) s.classList.add('is-active');
+          s.addEventListener('click', (evt) => {
+            evt.preventDefault();
+            evt.stopPropagation();
+            toggleTag(tag);
+          });
+          s.addEventListener('keydown', (evt) => {
+            if (evt.key === 'Enter' || evt.key === ' ') {
+              evt.preventDefault();
+              evt.stopPropagation();
+              toggleTag(tag);
+            }
+          });
           tagRow.appendChild(s);
         }
         a.appendChild(tagRow);
