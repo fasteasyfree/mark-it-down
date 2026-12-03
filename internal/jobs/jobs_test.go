@@ -56,3 +56,92 @@ func TestRunnerCount(t *testing.T) {
 }
 
 var _ = fmt.Sprintf
+
+// liveIntervalJob reads its interval from a *Live so tests can change it
+// at runtime (the way the management page does).
+type liveIntervalJob struct {
+	name string
+	live *Live
+	runs chan struct{}
+}
+
+func (j *liveIntervalJob) Name() string          { return j.name }
+func (j *liveIntervalJob) Interval() time.Duration { return j.live.GetInterval(j.name) }
+func (j *liveIntervalJob) Run() error {
+	select {
+	case j.runs <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func TestLiveIntervalChangeTakesEffect(t *testing.T) {
+	live := NewLive(map[string]time.Duration{"x": time.Hour}, time.Hour, 14, "import")
+	j := &liveIntervalJob{name: "x", live: live, runs: make(chan struct{}, 8)}
+	r := NewRunner()
+	r.Add(j)
+	r.Start()
+	// nothing fires at an hour
+	select {
+	case <-j.runs:
+		t.Fatal("job should not fire at 1h interval")
+	case <-time.After(200 * time.Millisecond):
+	}
+	// shorten the interval live → the job should fire
+	live.SetInterval("x", 30*time.Millisecond)
+	select {
+	case <-j.runs:
+	case <-time.After(2 * time.Second):
+		t.Fatal("job did not fire after live interval change")
+	}
+	r.Stop()
+}
+
+func TestRunNowManualInvocation(t *testing.T) {
+	j := &liveIntervalJob{name: "x", live: NewLive(map[string]time.Duration{"x": time.Hour}, time.Hour, 14, "import"), runs: make(chan struct{}, 8)}
+	r := NewRunner()
+	r.Add(j)
+	r.Start()
+	defer r.Stop()
+	if !r.RunNow("x") {
+		t.Fatal("RunNow(x) returned false, want true")
+	}
+	select {
+	case <-j.runs:
+	case <-time.After(2 * time.Second):
+		t.Fatal("manual run did not fire")
+	}
+	st := r.Status()
+	if len(st) != 1 {
+		t.Fatalf("status = %v", st)
+	}
+	if st[0].LastStatus != "ok" {
+		t.Fatalf("last status = %s, want ok", st[0].LastStatus)
+	}
+	if st[0].ManualRuns != 1 {
+		t.Fatalf("manual runs = %d, want 1", st[0].ManualRuns)
+	}
+	if st[0].LastRunAt == nil {
+		t.Fatal("last run time should be recorded")
+	}
+}
+
+func TestRunNowUnknownJob(t *testing.T) {
+	r := NewRunner()
+	if r.RunNow("nope") {
+		t.Fatal("RunNow for unknown job should return false")
+	}
+}
+
+func TestStatusNeverRun(t *testing.T) {
+	j := &liveIntervalJob{name: "y", live: NewLive(map[string]time.Duration{"y": time.Hour}, time.Hour, 14, "import"), runs: make(chan struct{}, 8)}
+	r := NewRunner()
+	r.Add(j)
+	st := r.Status()
+	if st[0].LastStatus != "never" {
+		t.Fatalf("last status = %s, want never", st[0].LastStatus)
+	}
+	if st[0].RunCount != 0 {
+		t.Fatalf("run count = %d, want 0", st[0].RunCount)
+	}
+}

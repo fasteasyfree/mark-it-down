@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mark It Down — Management</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="/logo.png">
+  <link rel="stylesheet" href="/vendor/font-awesome/css/all.min.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <script>
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem('mdk-theme'); } catch (_) {}
+    if (!t) t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+    document.documentElement.dataset.theme = t;
+  })();
+  </script>
+</head>
+<body class="page-home page-mgmt">
+  <header class="app-header">
+    <a class="brand" href="/"><img class="brand-logo" src="/logo.png" alt="Mark It Down logo"> Mark It Down</a>
+    <div class="header-user">
+      <select id="user-switcher" class="user-switcher" aria-label="Switch dev user"></select>
+      <span id="user-role-chip" class="chip chip-role" hidden></span>
+      <button id="theme-toggle" class="btn btn-ghost theme-toggle" type="button" aria-label="Switch to light mode" title="Switch to light mode"><i class="fa-solid fa-sun" aria-hidden="true"></i></button>
+      <a id="btn-management" class="btn btn-ghost" href="/management.html" aria-label="Management" title="Management"><i class="fa-solid fa-gear" aria-hidden="true"></i> Management</a>
+    </div>
+  </header>
+
+  <main class="home-main mgmt-main">
+    <div class="notification-slot">
+      <div id="mgmt-banner" class="global-banner" hidden></div>
+    </div>
+
+    <div id="mgmt-denied" class="mgmt-denied" hidden>
+      <i class="fa-solid fa-lock" aria-hidden="true"></i>
+      <h1>Admin role required</h1>
+      <p>The management interface is only available to users with the <strong>admin</strong> role. Switch to an admin account above to continue.</p>
+    </div>
+
+    <div id="mgmt-content" hidden>
+      <section class="mgmt-section" aria-label="Schedules">
+        <h2><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> Schedules &amp; maintenance</h2>
+        <p class="mgmt-hint">Scheduled jobs and the maintenance purge. Last run time, status, and a manual invocation button per job.</p>
+        <div id="mgmt-jobs" class="mgmt-jobs"></div>
+      </section>
+
+      <section class="mgmt-section" aria-label="Configuration">
+        <h2><i class="fa-solid fa-gear" aria-hidden="true"></i> Configuration</h2>
+        <p class="mgmt-hint">Edits are validated, written to <code>config.json</code>, and applied to the running system without a restart. Properties that require a restart are intentionally not editable here.</p>
+        <form id="mgmt-config-form" class="mgmt-form" novalidate>
+          <div class="mgmt-form-grid">
+            <label>Scheduler intervals (seconds)
+              <div id="mgmt-interval-fields" class="mgmt-interval-grid"></div>
+            </label>
+            <label>Lock TTL (seconds)
+              <input id="cfg-lock-ttl" type="number" min="1" step="1">
+            </label>
+            <label>Lock confirm window (seconds)
+              <input id="cfg-lock-confirm" type="number" min="1" step="1">
+            </label>
+            <label>Temp file max age (seconds)
+              <input id="cfg-temp-max-age" type="number" min="1" step="1">
+            </label>
+            <label>Log level
+              <select id="cfg-log-level">
+                <option value="debug">debug</option>
+                <option value="info">info</option>
+                <option value="warn">warn</option>
+                <option value="error">error</option>
+              </select>
+            </label>
+            <label>Log retention (days)
+              <input id="cfg-log-retention" type="number" min="1" step="1">
+            </label>
+            <label>Import folder (relative path)
+              <input id="cfg-import-folder" type="text" placeholder="import">
+            </label>
+            <label>Import scan interval (seconds)
+              <input id="cfg-import-interval" type="number" min="0" step="1">
+            </label>
+          </div>
+          <div class="mgmt-form-actions">
+            <button type="submit" id="mgmt-apply" class="btn btn-primary">Apply configuration</button>
+            <button type="button" id="mgmt-reload" class="btn btn-ghost">Reload from file</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/user.js"></script>
+  <script src="/js/theme.js"></script>
+  <script src="/js/management.js"></script>
+</body>
+</html>

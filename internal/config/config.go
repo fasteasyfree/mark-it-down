@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // AuthMode selects how roles are derived (spec §9).
@@ -50,10 +51,18 @@ type JobIntervals struct {
 	ImageCleanup    int `json:"imageCleanup"`
 	Reconciler      int `json:"reconciler"`
 	CacheRebuilder  int `json:"cacheRebuilder"`
+	LogPurging      int `json:"logPurging"`
 }
 
 // Config is the validated, application-wide settings (spec §7).
 type Config struct {
+	// RootDir is the "application root" against which relative paths in the
+	// config file are resolved. It is the parent of the `conf` directory
+	// containing the config file (the convention used by deployments), or —
+	// for non-standard layouts — the directory containing the config file.
+	// It is not serialized to disk.
+	RootDir string `json:"-"`
+
 	LibraryFolder        string                  `json:"libraryFolder"`
 	CacheDB              string                  `json:"cacheDb"`
 	WebRoot              string                  `json:"webRoot"`
@@ -69,6 +78,11 @@ type Config struct {
 	PreApprovedTags      []string                `json:"preApprovedTags"`
 	JobIntervals         JobIntervals            `json:"jobIntervalsSeconds"`
 	LogLevel             string                  `json:"logLevel"`
+	LogDirectory         string                  `json:"logDirectory"`
+	LogRetentionDays     int                     `json:"logRetentionDays"`
+	ImportFolder         string                  `json:"importFolder"`
+	ImportScanIntervalSeconds int                `json:"importScanIntervalSeconds"`
+	RayomdPath           string                  `json:"rayomdPath"`
 	EnableHotReload      bool                     `json:"enableHotReload"`
 }
 
@@ -82,6 +96,9 @@ func (c *Config) TagsPolicy() TagsPolicy {
 
 // Load reads the config file at path, validates it, and returns the parsed config.
 // It fails fast with a *ValidationError (or wrapped error) on any problem.
+// Relative paths inside the file are resolved against the application root
+// (see RootDir) — never against the process working directory — so the
+// binary runs correctly from any launch directory.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -91,10 +108,65 @@ func Load(path string) (*Config, error) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return nil, fmt.Errorf("config: parse %s: %w", path, err)
 	}
+	c.RootDir = rootDir(path)
+	c.applyDefaults()
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
 	return &c, nil
+}
+
+// rootDir derives the application root from the config file path: the parent
+// of the `conf` directory when the config lives in a `conf` subdirectory,
+// otherwise the directory containing the config file.
+func rootDir(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = path
+	}
+	dir := filepath.Dir(abs)
+	if filepath.Base(dir) == "conf" {
+		return filepath.Dir(dir)
+	}
+	return dir
+}
+
+// Resolve returns the absolute form of path: an absolute path is returned
+// unchanged; a relative one is resolved against the application root
+// (config directory's parent when the config lives in conf/).
+func (c *Config) Resolve(path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	if c.RootDir == "" {
+		return path
+	}
+	return filepath.Join(c.RootDir, path)
+}
+
+// applyDefaults fills in missing values with their defaults (spec §7).
+func (c *Config) applyDefaults() {
+	if strings.TrimSpace(c.LogDirectory) == "" {
+		c.LogDirectory = "logs"
+	}
+	if c.LogRetentionDays <= 0 {
+		c.LogRetentionDays = 14
+	}
+	if strings.TrimSpace(c.ImportFolder) == "" {
+		c.ImportFolder = "import"
+	}
+	if c.ImportScanIntervalSeconds <= 0 {
+		c.ImportScanIntervalSeconds = 60
+	}
+	if strings.TrimSpace(c.RayomdPath) == "" {
+		c.RayomdPath = "utilities/rayomd"
+	}
+	if c.JobIntervals.LogPurging <= 0 {
+		c.JobIntervals.LogPurging = 86400
+	}
+	if strings.TrimSpace(c.LogLevel) == "" {
+		c.LogLevel = "info"
+	}
 }
 
 // validate checks all required fields and cross-field invariants (spec §7).
@@ -102,8 +174,9 @@ func (c *Config) validate() error {
 	if c.LibraryFolder == "" {
 		return &ValidationError{Field: "libraryFolder", Err: fmt.Errorf("required")}
 	}
+	libAbs := c.Resolve(c.LibraryFolder)
 	// Must exist and be a directory.
-	fi, err := os.Stat(c.LibraryFolder)
+	fi, err := os.Stat(libAbs)
 	if err != nil {
 		return &ValidationError{Field: "libraryFolder", Err: fmt.Errorf("not accessible: %w", err)}
 	}
@@ -111,7 +184,7 @@ func (c *Config) validate() error {
 		return &ValidationError{Field: "libraryFolder", Err: fmt.Errorf("not a directory")}
 	}
 	// Must exist and be writable (best-effort probe: create+delete a temp file).
-	tmp, err := os.CreateTemp(c.LibraryFolder, ".config-probe-*")
+	tmp, err := os.CreateTemp(libAbs, ".config-probe-*")
 	if err != nil {
 		return &ValidationError{Field: "libraryFolder", Err: fmt.Errorf("not writable: %w", err)}
 	}
@@ -128,7 +201,8 @@ func (c *Config) validate() error {
 	if c.WebRoot == "" {
 		return &ValidationError{Field: "webRoot", Err: fmt.Errorf("required")}
 	}
-	if fi, err := os.Stat(c.WebRoot); err != nil || !fi.IsDir() {
+	webAbs := c.Resolve(c.WebRoot)
+	if fi, err := os.Stat(webAbs); err != nil || !fi.IsDir() {
 		return &ValidationError{Field: "webRoot", Err: fmt.Errorf("directory not found: %s", c.WebRoot)}
 	}
 
@@ -183,7 +257,8 @@ func (c *Config) validate() error {
 
 	if c.JobIntervals.Scanner < 0 || c.JobIntervals.LockReaper < 0 ||
 		c.JobIntervals.TempSweeper < 0 || c.JobIntervals.ImageCleanup < 0 ||
-		c.JobIntervals.Reconciler < 0 || c.JobIntervals.CacheRebuilder < 0 {
+		c.JobIntervals.Reconciler < 0 || c.JobIntervals.CacheRebuilder < 0 ||
+		c.JobIntervals.LogPurging < 0 {
 		return &ValidationError{Field: "jobIntervalsSeconds", Err: fmt.Errorf("values must be >= 0")}
 	}
 
@@ -191,6 +266,34 @@ func (c *Config) validate() error {
 	case "debug", "info", "warn", "error":
 	default:
 		return &ValidationError{Field: "logLevel", Err: fmt.Errorf("must be debug|info|warn|error")}
+	}
+
+	// Log/import folders: either relative (resolved against the working
+	// directory) or absolute. Reject traversal-ish relative paths that are
+	// empty or would escape the application root.
+	if strings.TrimSpace(c.LogDirectory) == "" {
+		return &ValidationError{Field: "logDirectory", Err: fmt.Errorf("required")}
+	}
+	if !filepath.IsAbs(c.LogDirectory) && strings.Contains(c.LogDirectory, "..") {
+		return &ValidationError{Field: "logDirectory", Err: fmt.Errorf("must not contain '..' (relative path)")}
+	}
+	if strings.TrimSpace(c.ImportFolder) == "" {
+		return &ValidationError{Field: "importFolder", Err: fmt.Errorf("required")}
+	}
+	if !filepath.IsAbs(c.ImportFolder) && strings.Contains(c.ImportFolder, "..") {
+		return &ValidationError{Field: "importFolder", Err: fmt.Errorf("must not contain '..' (relative path)")}
+	}
+	if c.LogRetentionDays < 1 {
+		return &ValidationError{Field: "logRetentionDays", Err: fmt.Errorf("must be >= 1")}
+	}
+	if c.ImportScanIntervalSeconds < 0 {
+		return &ValidationError{Field: "importScanIntervalSeconds", Err: fmt.Errorf("must be >= 0")}
+	}
+	if strings.TrimSpace(c.RayomdPath) == "" {
+		return &ValidationError{Field: "rayomdPath", Err: fmt.Errorf("required")}
+	}
+	if !filepath.IsAbs(c.RayomdPath) && strings.Contains(c.RayomdPath, "..") {
+		return &ValidationError{Field: "rayomdPath", Err: fmt.Errorf("must not contain '..' (relative path)")}
 	}
 
 	return nil

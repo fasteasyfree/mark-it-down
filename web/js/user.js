@@ -52,6 +52,8 @@ const UserSwitcher = (function () {
       chip.textContent = roleOf(current) || '';
       chip.className = 'chip chip-role role-' + (roleOf(current) || 'viewer');
     }
+    const mgmtBtn = document.getElementById('btn-management');
+    if (mgmtBtn) mgmtBtn.hidden = (roleOf(current) !== 'admin');
   }
 
   function load() {

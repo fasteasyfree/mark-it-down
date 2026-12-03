@@ -2,6 +2,7 @@
 package api
 
 import (
+	"time"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -44,6 +45,10 @@ func (h *Handlers) handleLock(w http.ResponseWriter, r *http.Request, id string,
 
 	switch action {
 	case "acquire":
+		if roleFromRequest(r) == auth.RoleViewer {
+			writeError(w, http.StatusForbidden, "viewers cannot check out documents")
+			return
+		}
 		lock, err := m.Acquire(id, actor)
 		if err != nil {
 			writeError(w, http.StatusConflict, err.Error())
@@ -60,6 +65,7 @@ func (h *Handlers) handleLock(w http.ResponseWriter, r *http.Request, id string,
 		meta.LockExpiresAt = &expiries
 		meta.ApplyUpdated(actor)
 		meta.Save(folder)
+		h.logAction(r, "checkout acquired: %s (expires %s)", id, lock.LockExpiresAt.Format(time.RFC3339))
 		writeJSON(w, http.StatusOK, map[string]any{"lockedBy": lock.LockedBy, "expiresAt": lock.LockExpiresAt})
 	case "release":
 		released, err := m.Release(id, actor)
@@ -79,6 +85,7 @@ func (h *Handlers) handleLock(w http.ResponseWriter, r *http.Request, id string,
 			meta.ApplyUpdated(actor)
 			meta.Save(folder)
 		}
+		h.logAction(r, "checkout released: %s (was held by %s)", id, released.LockedBy)
 		writeJSON(w, http.StatusOK, map[string]any{"released": true, "lockedBy": released.LockedBy})
 	case "force":
 		if roleFromRequest(r) != auth.RoleAdmin {
@@ -99,6 +106,7 @@ func (h *Handlers) handleLock(w http.ResponseWriter, r *http.Request, id string,
 			meta.ApplyUpdated(actor)
 			meta.Save(folder)
 		}
+		h.logAction(r, "checkout force-unlocked (admin): %s", id)
 		writeJSON(w, http.StatusOK, map[string]any{"released": released != nil, "forced": true})
 	case "confirm":
 		lock, err := m.Confirm(id, actor)

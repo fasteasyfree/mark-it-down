@@ -5,11 +5,10 @@ package export
 import (
 	"archive/zip"
 	"bytes"
-	"encoding/base64"
 	"fmt"
-	"mime"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -117,7 +116,9 @@ func Markdown(doc Document) ([]byte, string, string, error) {
 }
 
 // HTML renders the markdown to a self-contained HTML page (images inlined as
-// base64 data URIs) and returns a .html attachment.
+// base64 data URIs) and returns a .html attachment. When the document has
+// images, the HTML is wrapped in a zip archive together with the images/
+// folder, exactly like the markdown export.
 func HTML(doc Document) ([]byte, string, string, error) {
 	name := baseName(doc)
 	images, err := imageFiles(doc.Folder)
@@ -135,35 +136,90 @@ func HTML(doc Document) ([]byte, string, string, error) {
 	if err != nil {
 		return nil, "", "", fmt.Errorf("sanitize rendered HTML: %w", err)
 	}
-	body := inlineImages(sanitized, doc, images)
-	full := htmlShell(doc.Title, body)
-	return []byte(full), name + ".html", "text/html; charset=utf-8", nil
+	full := htmlShell(doc.Title, sanitized)
+	if len(images) == 0 {
+		return []byte(full), name + ".html", "text/html; charset=utf-8", nil
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create(name + ".html")
+	if err != nil {
+		return nil, "", "", err
+	}
+	if _, err := w.Write([]byte(full)); err != nil {
+		return nil, "", "", err
+	}
+	for _, img := range images {
+		data, err := os.ReadFile(filepath.Join(doc.Folder, "images", img))
+		if err != nil {
+			return nil, "", "", fmt.Errorf("read image %s: %w", img, err)
+		}
+		w, err := zw.Create("images/" + img)
+		if err != nil {
+			return nil, "", "", err
+		}
+		if _, err := w.Write(data); err != nil {
+			return nil, "", "", err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return nil, "", "", err
+	}
+	return buf.Bytes(), name + ".zip", "application/zip", nil
 }
 
-// inlineImages replaces relative image sources with data URIs.
-func inlineImages(html string, doc Document, images []string) string {
-	imageMap := map[string]bool{}
-	for _, img := range images {
-		imageMap[img] = true
+// PDF renders the document to a PDF via the rayomd CLI executable. The
+// executable path is resolved by the caller (typically config.Resolve).
+// Images referenced relatively from the document folder (images/...) work
+// because the temporary Markdown file is written inside the document folder.
+func PDF(doc Document, rayomdPath string) ([]byte, string, string, error) {
+	name := baseName(doc)
+	if strings.TrimSpace(rayomdPath) == "" {
+		return nil, "", "", fmt.Errorf("rayomd executable path is not configured")
 	}
-	re := regexp.MustCompile(`<img([^>]*?)src="(images/[^"]+)"([^>]*)>`)
-	return re.ReplaceAllStringFunc(html, func(m string) string {
-		parts := re.FindStringSubmatch(m)
-		filename := strings.TrimPrefix(parts[2], "images/")
-		if !imageMap[filename] {
-			return m
-		}
-		data, err := os.ReadFile(filepath.Join(doc.Folder, "images", filename))
-		if err != nil {
-			return m
-		}
-		ct := mime.TypeByExtension(filepath.Ext(filename))
-		if ct == "" {
-			ct = "image/png"
-		}
-		b64 := base64.StdEncoding.EncodeToString(data)
-		return fmt.Sprintf(`<img%ssrc="data:%s;base64,%s"%s>`, parts[1], ct, b64, parts[3])
-	})
+	if fi, err := os.Stat(rayomdPath); err != nil || fi.IsDir() {
+		return nil, "", "", fmt.Errorf("rayomd executable not found at %s", rayomdPath)
+	}
+	// Stage the Markdown inside the document folder so relative image paths
+	// resolve, then invoke rayomd and read its PDF output.
+	tmpMd, err := os.CreateTemp(doc.Folder, ".pdf-export-*.md")
+	if err != nil {
+		return nil, "", "", err
+	}
+	tmpMdPath := tmpMd.Name()
+	defer os.Remove(tmpMdPath)
+	if _, err := tmpMd.WriteString(doc.Body); err != nil {
+		tmpMd.Close()
+		return nil, "", "", err
+	}
+	tmpMd.Close()
+	outDir, err := os.MkdirTemp("", "mdkd-pdf-*")
+	if err != nil {
+		return nil, "", "", err
+	}
+	defer os.RemoveAll(outDir)
+	outPdf := filepath.Join(outDir, name+".pdf")
+	cmd := exec.Command(rayomdPath, "--export", tmpMdPath, outPdf)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return nil, "", "", fmt.Errorf("rayomd failed: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	data, err := os.ReadFile(outPdf)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("read PDF output: %w", err)
+	}
+	return data, name + ".pdf", "application/pdf", nil
+}
+
+// PDFAvailable reports whether the given rayomd path is an executable file.
+func PDFAvailable(rayomdPath string) bool {
+	if strings.TrimSpace(rayomdPath) == "" {
+		return false
+	}
+	fi, err := os.Stat(rayomdPath)
+	if err != nil || fi.IsDir() {
+		return false
+	}
+	return fi.Mode()&0o111 != 0
 }
 
 func htmlShell(title, body string) string {

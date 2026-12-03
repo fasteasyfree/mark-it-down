@@ -4,10 +4,6 @@ A reliable, human-inspectable markdown document store in the filesystem,
 with a word-processing-style editor, version history, tags, and multi-user
 safe locking.
 
-See `../notes/technical-spec.md` for the full specification,
-`../notes/development-plan.md` for the original build plan, and
-`../notes/development-plan-v2.md` for the WYSIWYG editor plan.
-
 ## Build
 
 ```sh

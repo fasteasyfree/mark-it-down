@@ -257,3 +257,23 @@ func TestPatchMetaRejectsEmptyPayload(t *testing.T) {
 		t.Fatalf("empty patch: code=%d", resp.StatusCode)
 	}
 }
+
+func TestLockAcquireViewerForbidden(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	// create
+	code, out := post(t, srv.URL+"/api/documents", `{"id":"viewer-doc","title":"V","content":"x"}`)
+	if code != http.StatusCreated {
+		t.Fatalf("create: %d %v", code, out)
+	}
+	id := out["id"].(string)
+	// viewer cannot acquire the checkout
+	code, out = postAs(t, srv.URL+"/api/documents/"+id+"/lock", `{}`, "viewer.bob")
+	if code != http.StatusForbidden {
+		t.Fatalf("viewer acquire: code=%d out=%v, want 403", code, out)
+	}
+	// editor can still acquire the checkout
+	code, out = postAs(t, srv.URL+"/api/documents/"+id+"/lock", `{}`, "editor.alice")
+	if code != http.StatusOK {
+		t.Fatalf("editor acquire: code=%d out=%v", code, out)
+	}
+}

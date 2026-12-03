@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mark-it-down/mark-it-down/internal/logging"
+
 	"github.com/mark-it-down/mark-it-down/internal/export"
 
 	"github.com/mark-it-down/mark-it-down/internal/images"
@@ -30,6 +32,15 @@ func lockManager(h *Handlers) *locks.Manager {
 		return h.Deps.LockMgr
 	}
 	return locks.New(30*time.Minute, 5*time.Minute)
+}
+
+// logAction records a user action to the actions log (best-effort).
+func (h *Handlers) logAction(r *http.Request, format string, args ...any) {
+	if h.Deps.ActionsLog == nil {
+		return
+	}
+	args = append([]any{actorFromRequest(r)}, args...)
+	h.Deps.ActionsLog.Info("user %s: "+format, args...)
 }
 
 func actorFromRequest(r *http.Request) string {
@@ -63,6 +74,13 @@ type Deps struct {
 	LockMgr *locks.Manager
 	// Accounts is the dev-mode account list used by GET /api/auth/accounts.
 	Accounts []auth.DevAccount
+	// ActionsLog is the user-actions logger (daily timestamped files). Optional.
+	ActionsLog *logging.Logger
+	// Mgmt carries the management-page collaborators. Optional.
+	Mgmt *MgmtDeps
+	// RayomdPath is the resolved path to the rayomd executable used for PDF
+	// export. Empty disables the PDF download option.
+	RayomdPath string
 }
 
 // MetaService wraps metadata load/save for a document (injected).
@@ -90,6 +108,12 @@ func (h *Handlers) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// GET /api/export/options — which export formats are available
+	if parts[0] == "export" && len(parts) == 2 && parts[1] == "options" && r.Method == http.MethodGet {
+		writeJSON(w, http.StatusOK, map[string]any{"pdf": export.PDFAvailable(h.Deps.RayomdPath)})
+		return
+	}
+
 	// /api/documents
 	if parts[0] == "documents" {
 		h.handleDocuments(w, r, parts)
@@ -109,6 +133,12 @@ func (h *Handlers) Handle(w http.ResponseWriter, r *http.Request) {
 			"ttlSeconds":          int(m.TTL().Seconds()),
 			"confirmWindowSeconds": int(m.ConfirmWindow().Seconds()),
 		})
+		return
+	}
+
+	// /api/management/... (admin-only)
+	if parts[0] == "management" {
+		h.handleManagement(w, r, parts)
 		return
 	}
 
@@ -354,6 +384,7 @@ func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to save meta: "+err.Error())
 		return
 	}
+	h.logAction(r, "document created: %s", id)
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "title": meta.Title})
 }
 
@@ -450,6 +481,7 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 		writeError(w, http.StatusInternalServerError, "failed to save meta: "+err.Error())
 		return
 	}
+	h.logAction(r, "document committed: %s (version %s)", id, ts)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "version": ts})
 }
 
@@ -498,6 +530,7 @@ func (h *Handlers) updateMeta(w http.ResponseWriter, r *http.Request, id string)
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.logAction(r, "document metadata updated: %s", id)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":    id,
 		"title": meta.Title,
@@ -511,6 +544,7 @@ func (h *Handlers) deleteDocument(w http.ResponseWriter, r *http.Request, id str
 		writeError(w, statusFor(err), err.Error())
 		return
 	}
+	h.logAction(r, "document deleted: %s", id)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "deleted": true})
 }
 
@@ -587,6 +621,7 @@ func (h *Handlers) restoreVersion(w http.ResponseWriter, r *http.Request, id, ts
 		writeError(w, statusFor(err), err.Error())
 		return
 	}
+	h.logAction(r, "document version restored: %s (from %s)", id, ts)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "version": newTs})
 }
 
@@ -627,7 +662,9 @@ func (h *Handlers) handleAdmin(w http.ResponseWriter, r *http.Request, parts []s
 
 // handleDownload serves a document as a downloadable file (spec: document export).
 // ?format=md renders the markdown (a zip archive when images are present);
-// ?format=html renders a self-contained HTML page. Both are forced
+// ?format=html renders a self-contained HTML page (also zipped with the images
+// folder when images are present); ?format=pdf renders a PDF via the rayomd
+// CLI (only available when the executable is present). All are forced
 // attachments (Content-Disposition: attachment) so the browser downloads
 // rather than displaying them.
 func (h *Handlers) handleDownload(w http.ResponseWriter, r *http.Request, id string) {
@@ -663,8 +700,14 @@ func (h *Handlers) handleDownload(w http.ResponseWriter, r *http.Request, id str
 		data, filename, contentType, err = export.Markdown(doc)
 	case "html":
 		data, filename, contentType, err = export.HTML(doc)
+	case "pdf":
+		if !export.PDFAvailable(h.Deps.RayomdPath) {
+			writeError(w, http.StatusServiceUnavailable, "PDF export is unavailable: the rayomd executable was not found")
+			return
+		}
+		data, filename, contentType, err = export.PDF(doc, h.Deps.RayomdPath)
 	default:
-		writeError(w, http.StatusBadRequest, "unsupported format (use md or html)")
+		writeError(w, http.StatusBadRequest, "unsupported format (use md, html or pdf)")
 		return
 	}
 	if err != nil {

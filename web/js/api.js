@@ -55,6 +55,13 @@ const Api = {
     return { blob, filename: m ? m[1] : `temp-${id}.md` };
   },
 
+  // Export options: which download formats are available.
+  async exportOptions() {
+    const res = await fetch('/api/export/options');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  },
+
   // Download a document in the requested format. Returns a Promise that
   // resolves to { blob, filename } so the caller can save/trigger the save.
   async download(id, format) {
@@ -73,7 +80,8 @@ const Api = {
     // The Content-Disposition header carries the filename.
     const cd = res.headers.get('Content-Disposition') || '';
     const m = cd.match(/filename="?([^";]+)"?/);
-    const filename = m ? m[1] : `${id}.${format === 'html' ? 'html' : 'md'}`;
+    const ext = format === 'html' ? 'html' : (format === 'pdf' ? 'pdf' : 'md');
+    const filename = m ? m[1] : `${id}.${ext}`;
     return { blob, filename };
   },
   updateDocument(id, payload) {
@@ -155,5 +163,15 @@ const Api = {
     return this.request(`/api/documents/${id}/images`, {
       method: 'POST', body: form, // no Content-Type — browser sets boundary
     });
+  },
+};
+
+// Management endpoints (admin only — enforced server-side).
+Api.management = {
+  jobs() { return Api.request('/api/management/jobs', { json: true }); },
+  runJob(name) { return Api.request(`/api/management/jobs/${encodeURIComponent(name)}/run`, { method: 'POST', json: true }); },
+  getConfig() { return Api.request('/api/management/config', { json: true }); },
+  postConfig(payload) {
+    return Api.request('/api/management/config', { method: 'POST', json: true, body: JSON.stringify(payload) });
   },
 };

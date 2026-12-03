@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/png"
 	"image/color"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,18 +97,48 @@ func TestHTML(t *testing.T) {
 	}
 }
 
-func TestHTMLImagesInlined(t *testing.T) {
+func TestHTMLImagesZipped(t *testing.T) {
 	doc, folder := writeDoc(t, "# T\n\n![pic](images/img-1.png)")
 	pngBytes := tinyPNG(t)
 	if err := os.WriteFile(filepath.Join(folder, "images", "img-1.png"), pngBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	data, _, _, err := HTML(doc)
+	data, filename, ct, err := HTML(doc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "data:image/png;base64,") {
-		t.Error("images not inlined as data URIs")
+	if filename != "test-document.zip" {
+		t.Errorf("filename = %s", filename)
+	}
+	if ct != "application/zip" {
+		t.Errorf("contentType = %s", ct)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, f := range zr.File {
+		names[f.Name] = true
+	}
+	if !names["test-document.html"] {
+		t.Error("zip missing html")
+	}
+	if !names["images/img-1.png"] {
+		t.Error("zip missing image")
+	}
+	// The HTML inside the zip references images relatively (same as the md export).
+	var html string
+	for _, f := range zr.File {
+		if f.Name == "test-document.html" {
+			rc, _ := f.Open()
+			b, _ := io.ReadAll(rc)
+			rc.Close()
+			html = string(b)
+		}
+	}
+	if !strings.Contains(html, "images/img-1.png") {
+		t.Error("html does not reference images relatively")
 	}
 }
 
@@ -172,5 +203,44 @@ func TestSanitizerDefaultAllowList(t *testing.T) {
 	}
 	if !strings.Contains(got, `<img src="images/x.png"`) {
 		t.Error("image lost")
+	}
+}
+
+func TestPDF(t *testing.T) {
+	// Stub rayomd executable: writes a fake PDF to the output path given as $3.
+	stub := filepath.Join(t.TempDir(), "rayomd")
+	stubScript := "#!/bin/bash\n" +
+		"input=\"$2\"\n" +
+		"output=\"$3\"\n" +
+		"head -c 1 \"$input\" > /dev/null\n" +
+		"printf '%s' '%PDF-1.4 fake' > \"$output\"\n" +
+		"exit 0\n"
+	if err := os.WriteFile(stub, []byte(stubScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := writeDoc(t, "# Hello\n\nSome text.")
+	data, filename, ct, err := PDF(doc, stub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filename != "test-document.pdf" {
+		t.Errorf("filename = %s", filename)
+	}
+	if ct != "application/pdf" {
+		t.Errorf("contentType = %s", ct)
+	}
+	if !strings.Contains(string(data), "%PDF") {
+		t.Error("PDF body mismatch")
+	}
+}
+
+func TestPDFNotFound(t *testing.T) {
+	doc, _ := writeDoc(t, "# Hello")
+	_, _, _, err := PDF(doc, filepath.Join(t.TempDir(), "does-not-exist"))
+	if err == nil {
+		t.Error("expected error for missing rayomd")
+	}
+	if PDFAvailable("") {
+		t.Error("PDFAvailable with empty path should be false")
 	}
 }

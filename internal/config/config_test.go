@@ -204,3 +204,191 @@ func unwrap(err error) error {
 	}
 	return u.Unwrap()
 }
+
+func TestNewDefaultsApplied(t *testing.T) {
+	path, _ := writeValid(t)
+	c, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if c.LogDirectory != "logs" {
+		t.Fatalf("LogDirectory = %q, want logs", c.LogDirectory)
+	}
+	if c.LogRetentionDays != 14 {
+		t.Fatalf("LogRetentionDays = %d, want 14", c.LogRetentionDays)
+	}
+	if c.ImportFolder != "import" {
+		t.Fatalf("ImportFolder = %q, want import", c.ImportFolder)
+	}
+	if c.ImportScanIntervalSeconds != 60 {
+		t.Fatalf("ImportScanIntervalSeconds = %d, want 60", c.ImportScanIntervalSeconds)
+	}
+	if c.JobIntervals.LogPurging != 86400 {
+		t.Fatalf("JobIntervals.LogPurging = %d, want 86400", c.JobIntervals.LogPurging)
+	}
+}
+
+func TestExplicitValuesPreserved(t *testing.T) {
+	path, _ := writeValid(t)
+	data, _ := os.ReadFile(path)
+	var m map[string]any
+	jsonUnmarshal(t, data, &m)
+	m["logDirectory"] = "mylogs"
+	m["logRetentionDays"] = 30
+	m["importFolder"] = "inbox"
+	m["importScanIntervalSeconds"] = 120
+	out, _ := jsonMarshal(m)
+	os.WriteFile(path, out, 0o644)
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.LogDirectory != "mylogs" {
+		t.Fatalf("LogDirectory = %q", c.LogDirectory)
+	}
+	if c.LogRetentionDays != 30 {
+		t.Fatalf("LogRetentionDays = %d", c.LogRetentionDays)
+	}
+	if c.ImportFolder != "inbox" {
+		t.Fatalf("ImportFolder = %q", c.ImportFolder)
+	}
+	if c.ImportScanIntervalSeconds != 120 {
+		t.Fatalf("ImportScanIntervalSeconds = %d", c.ImportScanIntervalSeconds)
+	}
+}
+
+func TestLogDirectoryTraversalRejected(t *testing.T) {
+	path, _ := writeValid(t)
+	data, _ := os.ReadFile(path)
+	var m map[string]any
+	jsonUnmarshal(t, data, &m)
+	m["logDirectory"] = "../escape"
+	out, _ := jsonMarshal(m)
+	os.WriteFile(path, out, 0o644)
+	if _, err := Load(path); err == nil {
+		t.Fatal("expected error for logDirectory with '..'")
+	}
+}
+
+func TestImportFolderTraversalRejected(t *testing.T) {
+	path, _ := writeValid(t)
+	data, _ := os.ReadFile(path)
+	var m map[string]any
+	jsonUnmarshal(t, data, &m)
+	m["importFolder"] = "../outside"
+	out, _ := jsonMarshal(m)
+	os.WriteFile(path, out, 0o644)
+	if _, err := Load(path); err == nil {
+		t.Fatal("expected error for importFolder with ..")
+	}
+}
+
+func TestRelativePathsResolveAgainstApplicationRoot(t *testing.T) {
+	// Layout mirroring the deployment: <root>/conf/config.json with
+	// relative paths that must resolve under <root>.
+	dir := t.TempDir()
+	appRoot := dir
+	confDir := filepath.Join(appRoot, "conf")
+	lib := filepath.Join(appRoot, "library")
+	web := filepath.Join(appRoot, "web")
+	for _, d := range []string{confDir, lib, web} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := `{
+  "libraryFolder": "library",
+  "cacheDb": "data/cache.db",
+  "webRoot": "web",
+  "listenAddr": "127.0.0.1:8080",
+  "authMode": "dev",
+  "devTestAccounts": [ { "username": "alice", "role": "editor" } ],
+  "lockTTLSeconds": 1800,
+  "lockConfirmTimeoutSeconds": 300,
+  "maxVersionsPerDocument": 20,
+  "tempFileMaxAgeSeconds": 86400,
+  "tags": { "policy": "open" },
+  "jobIntervalsSeconds": { "scanner": 300, "lockReaper": 60, "tempSweeper": 600, "imageCleanup": 3600, "reconciler": 300, "cacheRebuilder": 0 },
+  "logLevel": "info",
+  "logRetentionDays": 14,
+  "importFolder": "import",
+  "importScanIntervalSeconds": 60
+}`
+	path := filepath.Join(confDir, "config.json")
+	if err := os.WriteFile(path, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Change the working directory to prove the root is derived from the
+	// config file, not the process cwd.
+	rel, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(rel) })
+
+	c, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if c.RootDir != appRoot {
+		t.Fatalf("RootDir = %s, want %s", c.RootDir, appRoot)
+	}
+	if got := c.Resolve(c.LibraryFolder); got != lib {
+		t.Fatalf("Resolve(libraryFolder) = %s, want %s", got, lib)
+	}
+	if got := c.Resolve(c.WebRoot); got != web {
+		t.Fatalf("Resolve(webRoot) = %s, want %s", got, web)
+	}
+	if got := c.Resolve(c.ImportFolder); got != filepath.Join(appRoot, "import") {
+		t.Fatalf("Resolve(importFolder) = %s", got)
+	}
+	// absolute paths pass through unchanged
+	if got := c.Resolve("/abs/path"); got != "/abs/path" {
+		t.Fatalf("absolute path mutated: %s", got)
+	}
+}
+
+func TestRootDirFallbackForNonConfLayout(t *testing.T) {
+	// Non-standard layout: config directly in the app root (no conf/ dir).
+	dir := t.TempDir()
+	lib := filepath.Join(dir, "library")
+	web := filepath.Join(dir, "web")
+	for _, d := range []string{lib, web} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := `{
+  "libraryFolder": "library",
+  "cacheDb": "data/cache.db",
+  "webRoot": "web",
+  "listenAddr": "127.0.0.1:8080",
+  "authMode": "dev",
+  "devTestAccounts": [ { "username": "alice", "role": "editor" } ],
+  "lockTTLSeconds": 1800,
+  "lockConfirmTimeoutSeconds": 300,
+  "maxVersionsPerDocument": 20,
+  "tempFileMaxAgeSeconds": 86400,
+  "tags": { "policy": "open" },
+  "jobIntervalsSeconds": { "scanner": 300, "lockReaper": 60, "tempSweeper": 600, "imageCleanup": 3600, "reconciler": 300, "cacheRebuilder": 0 },
+  "logLevel": "info"
+}`
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if c.RootDir != dir {
+		t.Fatalf("RootDir = %s, want %s", c.RootDir, dir)
+	}
+	if got := c.Resolve(c.LibraryFolder); got != lib {
+		t.Fatalf("Resolve(libraryFolder) = %s, want %s", got, lib)
+	}
+}

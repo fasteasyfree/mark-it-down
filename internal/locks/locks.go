@@ -189,3 +189,17 @@ func (m *Manager) Reset() {
 	m.inMemory = map[string]*Lock{}
 	m.mu.Unlock()
 }
+
+// SetTTL updates the lock TTL (used when config changes are applied live).
+func (m *Manager) SetTTL(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ttl = d
+}
+
+// SetConfirmWindow updates the lock confirm window (used live).
+func (m *Manager) SetConfirmWindow(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.confirmWindow = d
+}

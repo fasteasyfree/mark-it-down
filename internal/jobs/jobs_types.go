@@ -7,16 +7,17 @@ import (
 
 	"github.com/mark-it-down/mark-it-down/internal/library"
 	"github.com/mark-it-down/mark-it-down/internal/locks"
+	"github.com/mark-it-down/mark-it-down/internal/logging"
 )
 
 // Scanner walks the library root, pruning empty shard folders (spec §10).
 type Scanner struct {
 	Library *library.Library
-	Every   time.Duration
+	Live    *Live
 }
 
 func (s *Scanner) Name() string        { return "scanner" }
-func (s *Scanner) Interval() time.Duration { return s.Every }
+func (s *Scanner) Interval() time.Duration { return s.Live.GetInterval("scanner") }
 func (s *Scanner) Run() error {
 	ids, err := s.Library.List()
 	if err != nil {
@@ -69,12 +70,12 @@ func pruneEmptyShards(root string) int {
 // the persisted meta.json lock fields.
 type LockReaper struct {
 	Manager  *locks.Manager
-	Every    time.Duration
+	Live     *Live
 	OnRelease func(id string)
 }
 
-func (j *LockReaper) Name() string        { return "lockReaper" }
-func (j *LockReaper) Interval() time.Duration { return j.Every }
+func (j *LockReaper) Name() string     { return "lockReaper" }
+func (j *LockReaper) Interval() time.Duration { return j.Live.GetInterval("lockReaper") }
 func (j *LockReaper) Run() error {
 	released := j.Manager.Reaper()
 	if j.OnRelease != nil {
@@ -88,13 +89,13 @@ func (j *LockReaper) Run() error {
 // TempSweeper purges abandoned temp files past the age threshold (spec §10).
 type TempSweeper struct {
 	Library *library.Library
-	MaxAge  time.Duration
-	Every   time.Duration
+	Live    *Live
 }
 
-func (j *TempSweeper) Name() string        { return "tempSweeper" }
-func (j *TempSweeper) Interval() time.Duration { return j.Every }
+func (j *TempSweeper) Name() string     { return "tempSweeper" }
+func (j *TempSweeper) Interval() time.Duration { return j.Live.GetInterval("tempSweeper") }
 func (j *TempSweeper) Run() error {
+	maxAge := j.Live.TempMaxAge()
 	ids, err := j.Library.List()
 	if err != nil {
 		return err
@@ -117,7 +118,7 @@ func (j *TempSweeper) Run() error {
 				continue
 			}
 			age := time.Since(fi.ModTime())
-			if age <= j.MaxAge {
+			if age <= maxAge {
 				continue
 			}
 			os.Remove(filepath.Join(tmpDir, e.Name()))
@@ -129,12 +130,12 @@ func (j *TempSweeper) Run() error {
 // ImageCleanup removes unreferenced images (spec §10, §5.3).
 type ImageCleanup struct {
 	Library  *library.Library
-	Every    time.Duration
+	Live     *Live
 	Cleanup  func(imagesDir, currentBody string) ([]string, error)
 }
 
-func (j *ImageCleanup) Name() string        { return "imageCleanup" }
-func (j *ImageCleanup) Interval() time.Duration { return j.Every }
+func (j *ImageCleanup) Name() string     { return "imageCleanup" }
+func (j *ImageCleanup) Interval() time.Duration { return j.Live.GetInterval("imageCleanup") }
 func (j *ImageCleanup) Run() error {
 	ids, err := j.Library.List()
 	if err != nil {
@@ -160,13 +161,13 @@ func (j *ImageCleanup) Run() error {
 // Reconciler surfaces external metadata changes; the actual cache update is
 // injected via OnChange (spec §10).
 type Reconciler struct {
-	Library *library.Library
-	Every   time.Duration
+	Library  *library.Library
+	Live     *Live
 	OnChange func(id string)
 }
 
-func (j *Reconciler) Name() string        { return "reconciler" }
-func (j *Reconciler) Interval() time.Duration { return j.Every }
+func (j *Reconciler) Name() string     { return "reconciler" }
+func (j *Reconciler) Interval() time.Duration { return j.Live.GetInterval("reconciler") }
 func (j *Reconciler) Run() error {
 	ids, err := j.Library.List()
 	if err != nil {
@@ -182,15 +183,39 @@ func (j *Reconciler) Run() error {
 
 // CacheRebuilder is a stub for a full cache rebuild.
 type CacheRebuilder struct {
-	Every    time.Duration
+	Live      *Live
 	OnRebuild func()
 }
 
-func (j *CacheRebuilder) Name() string        { return "cacheRebuilder" }
-func (j *CacheRebuilder) Interval() time.Duration { return j.Every }
+func (j *CacheRebuilder) Name() string     { return "cacheRebuilder" }
+func (j *CacheRebuilder) Interval() time.Duration { return j.Live.GetInterval("cacheRebuilder") }
 func (j *CacheRebuilder) Run() error {
 	if j.OnRebuild != nil {
 		j.OnRebuild()
+	}
+	return nil
+}
+
+// LogPurging deletes log files older than the configured retention window.
+type LogPurging struct {
+	SystemLog  *logging.Logger
+	ActionsLog *logging.Logger
+	Live       *Live
+}
+
+func (j *LogPurging) Name() string     { return "logPurging" }
+func (j *LogPurging) Interval() time.Duration { return j.Live.GetInterval("logPurging") }
+func (j *LogPurging) Run() error {
+	days := j.Live.LogRetentionDays()
+	if j.SystemLog != nil {
+		if _, err := j.SystemLog.PurgeOlderThan(days, time.Now()); err != nil {
+			return err
+		}
+	}
+	if j.ActionsLog != nil {
+		if _, err := j.ActionsLog.PurgeOlderThan(days, time.Now()); err != nil {
+			return err
+		}
 	}
 	return nil
 }

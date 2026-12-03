@@ -1,6 +1,6 @@
 // Document editing page. Editing is only allowed while the user holds a
-// manual checkout (lock). Management sections (tags, history, delete) live in
-// the management sidebar; all mutations require the checkout except read-only
+// manual checkout (lock). Document sections (tags, history, delete) live in
+// the document sidebar; all mutations require the checkout except read-only
 // viewing of the document.
 (function () {
   'use strict';
@@ -257,6 +257,13 @@
     state.pendingScratch = null;
     const mineAtLoad = !!doc.lockedBy && !!currentUserName() && doc.lockedBy.toLowerCase() === currentUserName().toLowerCase();
     if (!mineAtLoad && state.temp && scratchPending) {
+      // Viewers cannot check out — never auto-restore a scratch for them.
+      if (isViewer()) {
+        applyLockUI(doc.lockedBy || '');
+        updateCommitButton();
+        loadHistory();
+        return;
+      }
       const meta = scratchMeta();
       const otherLocked = someoneElseLocked();
       if (!meta.scratchMine) {
@@ -423,6 +430,10 @@
     return typeof window.UserSwitcher !== 'undefined' && window.UserSwitcher.currentRole && window.UserSwitcher.currentRole() === 'admin';
   }
 
+  function isViewer() {
+    return typeof window.UserSwitcher !== 'undefined' && window.UserSwitcher.currentRole && window.UserSwitcher.currentRole() === 'viewer';
+  }
+
   function updateForceUnlockButton() {
     if (!els.btnForceUnlock) return;
     const show = isAdmin() && !!(state.isLockedByOther || state.isEditing);
@@ -486,8 +497,13 @@
       els.lockState.textContent = 'Unlocked';
       els.lockState.className = 'lock-state';
       els.lockBanner.hidden = false;
-      els.lockBanner.textContent = 'Not checked out — acquire a checkout to begin editing.';
-      els.btnLock.hidden = false;
+      if (isViewer()) {
+        els.lockBanner.textContent = 'Viewers can read — checkout requires the editor role.';
+        els.btnLock.hidden = true;
+      } else {
+        els.lockBanner.textContent = 'Not checked out — acquire a checkout to begin editing.';
+        els.btnLock.hidden = false;
+      }
       els.btnUnlock.hidden = true;
       Editor.setReadOnly(true);
       setScratch('', '');
@@ -832,6 +848,15 @@
   });
 
   // ---------- download ----------
+  async function loadExportOptions() {
+    try {
+      const data = await Api.exportOptions();
+      const opt = document.getElementById('download-pdf-option');
+      if (opt) opt.hidden = !data.pdf;
+    } catch (_) { /* leave pdf option hidden */ }
+  }
+  loadExportOptions();
+
   function triggerBlobDownload(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -849,9 +874,9 @@
     try {
       const res = await Api.download(state.currentId, format);
       triggerBlobDownload(res.blob, res.filename || (format === 'html' ? `${state.currentId}.html` : `${state.currentId}.md`));
-      const note = format === 'md'
-        ? 'Markdown downloaded (zip when the document has images).'
-        : 'HTML downloaded.';
+      const note = format === 'md' || format === 'html'
+        ? `${format === 'md' ? 'Markdown' : 'HTML'} downloaded (zip when the document has images).`
+        : 'PDF downloaded.';
       if (els.downloadNote) els.downloadNote.textContent = note;
     } catch (err) {
       showBanner('Download failed: ' + err.message, 'warn');

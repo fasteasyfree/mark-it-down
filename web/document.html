@@ -28,7 +28,8 @@
       <select id="user-switcher" class="user-switcher" aria-label="Switch dev user"></select>
       <span id="user-role-chip" class="chip chip-role" hidden></span>
       <button id="theme-toggle" class="btn btn-ghost theme-toggle" type="button" aria-label="Switch to light mode" title="Switch to light mode"><i class="fa-solid fa-sun" aria-hidden="true"></i></button>
-      <button id="btn-sidebar" class="btn btn-primary sidebar-toggle" type="button" aria-expanded="false" aria-controls="doc-side">☰ Management</button>
+      <a id="btn-management" class="btn btn-ghost" href="/management.html" hidden aria-label="Management" title="Management"><i class="fa-solid fa-gear" aria-hidden="true"></i> Management</a>
+      <button id="btn-sidebar" class="btn btn-primary sidebar-toggle" type="button" aria-expanded="false" aria-controls="doc-side">☰ Document</button>
     </nav>
   </header>
 
@@ -99,7 +100,7 @@
     </div>
   </main>
 
-        <aside id="doc-side" class="doc-side" aria-label="Document management">
+        <aside id="doc-side" class="doc-side" aria-label="Document">
           <div class="side-card">
             <h3 class="side-title">Checkout</h3>
             <span id="lock-state" class="lock-state" role="status"></span>
@@ -133,6 +134,7 @@
               <select id="download-format" class="field-select" aria-label="Download format">
                 <option value="md">Markdown (.md)</option>
                 <option value="html">HTML (.html)</option>
+                <option value="pdf" id="download-pdf-option" hidden>PDF (.pdf)</option>
               </select>
               <button id="btn-download" type="button" class="btn btn-outline btn-sm">Download</button>
             </div>
