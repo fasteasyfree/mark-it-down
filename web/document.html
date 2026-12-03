@@ -45,6 +45,12 @@
         <p class="muted-sm">Create the document first — once it exists you can check it out and start editing.</p>
         <form id="new-doc-form" novalidate>
           <label class="field">
+            <span class="field-label">Template</span>
+            <select id="new-template" name="template" aria-label="Template">
+              <option value="">Blank</option>
+            </select>
+          </label>
+          <label class="field">
             <span class="field-label">Title</span>
             <input id="new-title" name="title" type="text" required maxlength="200" placeholder="My first document">
           </label>

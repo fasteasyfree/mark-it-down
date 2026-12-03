@@ -49,5 +49,7 @@
   "importFolder": "import",
   "importScanIntervalSeconds": 60,
   "enableHotReload": false,
-  "rayomdPath": "utilities/rayomd"
+  "rayomdPath": "utilities/rayomd",
+  "templateDirectory": "templates",
+  "defaultTemplate": ""
 }

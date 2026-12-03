@@ -55,6 +55,13 @@ const Api = {
     return { blob, filename: m ? m[1] : `temp-${id}.md` };
   },
 
+  // List available markdown templates + the configured default.
+  async listTemplates() {
+    const res = await fetch('/api/templates');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  },
+
   // Export options: which download formats are available.
   async exportOptions() {
     const res = await fetch('/api/export/options');

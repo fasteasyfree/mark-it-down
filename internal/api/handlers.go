@@ -15,6 +15,7 @@ import (
 	"github.com/mark-it-down/mark-it-down/internal/logging"
 
 	"github.com/mark-it-down/mark-it-down/internal/export"
+	"github.com/mark-it-down/mark-it-down/internal/templates"
 
 	"github.com/mark-it-down/mark-it-down/internal/images"
 	"github.com/mark-it-down/mark-it-down/internal/library"
@@ -81,6 +82,11 @@ type Deps struct {
 	// RayomdPath is the resolved path to the rayomd executable used for PDF
 	// export. Empty disables the PDF download option.
 	RayomdPath string
+	// TemplatesDir is the resolved directory containing markdown templates.
+	TemplatesDir string
+	// DefaultTemplate is the configured default template name (plain .md file
+	// name, or empty for "Blank").
+	DefaultTemplate string
 }
 
 // MetaService wraps metadata load/save for a document (injected).
@@ -105,6 +111,12 @@ func (h *Handlers) Handle(w http.ResponseWriter, r *http.Request) {
 	// GET /api/health
 	if path == "/health" && r.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
+
+	// GET /api/templates — available markdown templates + configured default
+	if parts[0] == "templates" && len(parts) == 1 && r.Method == http.MethodGet {
+		h.listTemplates(w, r)
 		return
 	}
 
@@ -350,12 +362,22 @@ func (h *Handlers) listDocuments(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"documents": docs})
 }
 
+func (h *Handlers) listTemplates(w http.ResponseWriter, r *http.Request) {
+	tl, err := templates.List(h.Deps.TemplatesDir)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"templates": tl, "defaultTemplate": h.Deps.DefaultTemplate})
+}
+
 func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ID      string   `json:"id"`
 		Title   string   `json:"title"`
 		Content string   `json:"content"`
 		Tags    []string `json:"tags"`
+		Template string  `json:"template"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
@@ -364,6 +386,14 @@ func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(body.ID) == "" {
 		writeError(w, http.StatusUnprocessableEntity, "id required")
 		return
+	}
+	if strings.TrimSpace(body.Template) != "" {
+		content, err := templates.Load(h.Deps.TemplatesDir, body.Template)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "template: "+err.Error())
+			return
+		}
+		body.Content = content
 	}
 	id, err := h.Library.Create(body.ID, body.Content)
 	if err != nil {

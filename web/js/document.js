@@ -17,6 +17,7 @@
     viewerView: $('#viewer-view'),
     newForm: $('#new-doc-form'),
     newTitle: $('#new-title'),
+    newTemplate: $('#new-template'),
     newId: $('#new-id'),
     crumbId: $('#doc-crumb-id'),
     titleInput: $('#doc-title-input'),
@@ -117,6 +118,35 @@
     els.creationView.hidden = false;
     els.viewerView.hidden = true;
     // keep the ID field in sync with the title unless the user typed one
+    async function loadTemplates() {
+      if (!els.newTemplate) return;
+      try {
+        const data = await Api.listTemplates();
+        const list = data.templates || [];
+        const defaultName = data.defaultTemplate || '';
+        els.newTemplate.innerHTML = '';
+        const blank = document.createElement('option');
+        blank.value = '';
+        blank.textContent = 'Blank';
+        els.newTemplate.appendChild(blank);
+        let matched = defaultName === '';
+        for (const t of list) {
+          const opt = document.createElement('option');
+          opt.value = t.name;
+          opt.textContent = t.label || t.name;
+          if (t.name === defaultName) {
+            matched = true;
+            opt.selected = true;
+          }
+          els.newTemplate.appendChild(opt);
+        }
+        if (!matched) els.newTemplate.value = '';
+      } catch (_) {
+        /* leave blank-only */
+      }
+    }
+    loadTemplates();
+
     els.newTitle.addEventListener('input', () => {
       if (!els.newId.dataset.touched) els.newId.value = slugify(els.newTitle.value);
     });
@@ -130,7 +160,7 @@
       if (!id) id = slugify(title);
       if (!id) { showBanner('ID is required (or auto-derive it from the title).', 'warn'); return; }
       try {
-        const res = await Api.createDocument({ id, title, content: '' });
+        const res = await Api.createDocument({ id, title, content: '', template: els.newTemplate ? els.newTemplate.value : '' });
         // settle the URL before loading so a refresh re-opens the doc, not the form
         history.replaceState({}, '', `/document.html?id=${encodeURIComponent(res.id)}`);
         await loadDocument(res.id);

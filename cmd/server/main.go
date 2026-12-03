@@ -154,7 +154,9 @@ func main() {
 		LockMgr:    lockMgr,
 		Accounts:   accounts,
 		ActionsLog: actionsLog,
-		RayomdPath: cfg.Resolve(cfg.RayomdPath),
+		RayomdPath:     cfg.Resolve(cfg.RayomdPath),
+		TemplatesDir:    cfg.Resolve(cfg.TemplateDirectory),
+		DefaultTemplate: cfg.DefaultTemplate,
 		Mgmt: &api.MgmtDeps{
 			Runner:     runner,
 			Live:       live,

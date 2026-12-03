@@ -83,6 +83,8 @@ type Config struct {
 	ImportFolder         string                  `json:"importFolder"`
 	ImportScanIntervalSeconds int                `json:"importScanIntervalSeconds"`
 	RayomdPath           string                  `json:"rayomdPath"`
+	TemplateDirectory    string                  `json:"templateDirectory"`
+	DefaultTemplate      string                  `json:"defaultTemplate"`
 	EnableHotReload      bool                     `json:"enableHotReload"`
 }
 
@@ -160,6 +162,9 @@ func (c *Config) applyDefaults() {
 	}
 	if strings.TrimSpace(c.RayomdPath) == "" {
 		c.RayomdPath = "utilities/rayomd"
+	}
+	if strings.TrimSpace(c.TemplateDirectory) == "" {
+		c.TemplateDirectory = "templates"
 	}
 	if c.JobIntervals.LogPurging <= 0 {
 		c.JobIntervals.LogPurging = 86400
@@ -294,6 +299,20 @@ func (c *Config) validate() error {
 	}
 	if !filepath.IsAbs(c.RayomdPath) && strings.Contains(c.RayomdPath, "..") {
 		return &ValidationError{Field: "rayomdPath", Err: fmt.Errorf("must not contain '..' (relative path)")}
+	}
+	if strings.TrimSpace(c.TemplateDirectory) == "" {
+		return &ValidationError{Field: "templateDirectory", Err: fmt.Errorf("required")}
+	}
+	if !filepath.IsAbs(c.TemplateDirectory) && strings.Contains(c.TemplateDirectory, "..") {
+		return &ValidationError{Field: "templateDirectory", Err: fmt.Errorf("must not contain '..' (relative path)")}
+	}
+	if strings.TrimSpace(c.DefaultTemplate) != "" {
+		if strings.ContainsAny(c.DefaultTemplate, `/\`) || strings.Contains(c.DefaultTemplate, "..") {
+			return &ValidationError{Field: "defaultTemplate", Err: fmt.Errorf("must be a plain .md file name")}
+		}
+		if !strings.HasSuffix(strings.ToLower(c.DefaultTemplate), ".md") {
+			return &ValidationError{Field: "defaultTemplate", Err: fmt.Errorf("must be a .md file name")}
+		}
 	}
 
 	return nil
