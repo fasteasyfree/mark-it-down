@@ -67,6 +67,52 @@ func imageFiles(folder string) ([]string, error) {
 	return out, nil
 }
 
+// remapImageRefs rewrites markdown image references (images/<id>.<ext>) so they
+// point to the actual files on disk. Uploads store the file with a canonical
+// extension while older markdown may reference another one (e.g. .jpeg vs
+// .jpg), so a naive reference is broken for export while still resolving
+// through the API image route (which matches by id). Mirrors the viewer.
+func remapImageRefs(body, folder string) string {
+	imagesDir := filepath.Join(folder, "images")
+	entries, err := os.ReadDir(imagesDir)
+	if err != nil {
+		return body
+	}
+	byID := map[string]string{}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		ext := strings.ToLower(filepath.Ext(name))
+		if ext == "" || !imageExts[ext] {
+			continue
+		}
+		id := strings.TrimSuffix(name, filepath.Ext(name))
+		if _, ok := byID[id]; !ok {
+			byID[id] = ext
+		}
+	}
+	if len(byID) == 0 {
+		return body
+	}
+	re := regexp.MustCompile(`!\[([^\]]*)\]\((images/[^)\s]+)\)`)
+	return re.ReplaceAllStringFunc(body, func(m string) string {
+		sub := re.FindStringSubmatch(m)
+		if len(sub) != 3 {
+			return m
+		}
+		ref := sub[2]
+		file := filepath.Base(ref)
+		ext := strings.ToLower(filepath.Ext(file))
+		id := strings.TrimSuffix(file, filepath.Ext(file))
+		if actual, ok := byID[id]; ok && actual != ext {
+			return fmt.Sprintf("![%s](images/%s%s)", sub[1], id, actual)
+		}
+		return m
+	})
+}
+
 func baseName(doc Document) string {
 	raw := doc.Title
 	if strings.TrimSpace(raw) == "" {
@@ -84,8 +130,9 @@ func Markdown(doc Document) ([]byte, string, string, error) {
 	if err != nil {
 		return nil, "", "", err
 	}
+	body := remapImageRefs(doc.Body, doc.Folder)
 	if len(images) == 0 {
-		return []byte(doc.Body), name + ".md", "text/markdown; charset=utf-8", nil
+		return []byte(body), name + ".md", "text/markdown; charset=utf-8", nil
 	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -93,7 +140,7 @@ func Markdown(doc Document) ([]byte, string, string, error) {
 	if err != nil {
 		return nil, "", "", err
 	}
-	if _, err := w.Write([]byte(doc.Body)); err != nil {
+	if _, err := w.Write([]byte(body)); err != nil {
 		return nil, "", "", err
 	}
 	for _, img := range images {
@@ -125,8 +172,9 @@ func HTML(doc Document) ([]byte, string, string, error) {
 	if err != nil {
 		return nil, "", "", err
 	}
+	body := remapImageRefs(doc.Body, doc.Folder)
 	var html bytes.Buffer
-	if err := goldmark.Convert([]byte(doc.Body), &html); err != nil {
+	if err := goldmark.Convert([]byte(body), &html); err != nil {
 		return nil, "", "", fmt.Errorf("render markdown: %w", err)
 	}
 	// Sanitize the rendered body with the shared allowlist before wrapping it
@@ -188,7 +236,7 @@ func PDF(doc Document, rayomdPath string) ([]byte, string, string, error) {
 	}
 	tmpMdPath := tmpMd.Name()
 	defer os.Remove(tmpMdPath)
-	if _, err := tmpMd.WriteString(doc.Body); err != nil {
+	if _, err := tmpMd.WriteString(remapImageRefs(doc.Body, doc.Folder)); err != nil {
 		tmpMd.Close()
 		return nil, "", "", err
 	}

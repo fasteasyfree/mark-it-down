@@ -108,7 +108,9 @@ const Editor = (() => {
         throw new Error(data?.error || `Upload failed (HTTP ${res.status})`);
       }
       const imageId = data.imageId;
-      const ext = (file.name.split('.').pop() || 'png').toLowerCase();
+      // Use the canonical extension returned by the server (the file is stored
+      // with it, e.g. .jpg for JPEGs) — never the original filename's extension.
+      const ext = (data.ext || '').replace(/^\./, '') || (file.name.split('.').pop() || 'png').toLowerCase();
       imageExtById.set(imageId, ext);
       const apiUrl = `/api/documents/${encodeURIComponent(currentDocId)}/images/${encodeURIComponent(imageId)}`;
       callback(apiUrl, desc);

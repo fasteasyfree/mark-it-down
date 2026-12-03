@@ -24,6 +24,12 @@ type Sidecar struct {
 	UploadedAt   time.Time `json:"uploadedAt"`
 }
 
+// ExtensionForMIME returns the canonical filename extension for a detected
+// MIME type (e.g. ".jpg" for image/jpeg).
+func ExtensionForMIME(mimeType string) string {
+	return allowedMimes[mimeType]
+}
+
 var allowedMimes = map[string]string{
 	"image/png":  ".png",
 	"image/jpeg": ".jpg",

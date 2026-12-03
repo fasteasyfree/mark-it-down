@@ -151,7 +151,7 @@ func (h *Handlers) handleImages(w http.ResponseWriter, r *http.Request, id strin
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusCreated, map[string]any{"imageId": imageID, "sidecar": sidecar})
+		writeJSON(w, http.StatusCreated, map[string]any{"imageId": imageID, "ext": images.ExtensionForMIME(sidecar.MimeType), "sidecar": sidecar})
 	case http.MethodGet:
 		if len(parts) == 3 {
 			entries, err := os.ReadDir(imagesDir)

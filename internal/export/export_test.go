@@ -244,3 +244,62 @@ func TestPDFNotFound(t *testing.T) {
 		t.Error("PDFAvailable with empty path should be false")
 	}
 }
+
+func TestRemapBrokenImageRef(t *testing.T) {
+	// Simulates the real-world failure: markdown references images/img-1.jpeg
+	// but the file on disk is images/img-1.jpg (upload canonicalizes the ext).
+	doc, folder := writeDoc(t, "# T\n\n![pic](images/img-1.jpeg)")
+	if err := os.WriteFile(filepath.Join(folder, "images", "img-1.jpg"), tinyPNG(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data, filename, _, err := Markdown(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filename != "test-document.zip" {
+		t.Errorf("filename = %s", filename)
+	}
+	// md inside the zip must reference the actual .jpg file
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var md string
+	for _, f := range zr.File {
+		if f.Name == "test-document.md" {
+			rc, _ := f.Open()
+			b, _ := io.ReadAll(rc)
+			rc.Close()
+			md = string(b)
+		}
+	}
+	if strings.Contains(md, "images/img-1.jpeg") {
+		t.Error("md still references the broken .jpeg path")
+	}
+	if !strings.Contains(md, "images/img-1.jpg") {
+		t.Error("md does not reference the actual .jpg file")
+	}
+
+	// HTML export: same broken reference must be fixed
+	htmlData, _, _, err := HTML(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr2, err := zip.NewReader(bytes.NewReader(htmlData), int64(len(htmlData)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range zr2.File {
+		if f.Name == "test-document.html" {
+			rc, _ := f.Open()
+			b, _ := io.ReadAll(rc)
+			rc.Close()
+			if strings.Contains(string(b), "images/img-1.jpeg") {
+				t.Error("html still references the broken .jpeg path")
+			}
+			if !strings.Contains(string(b), "images/img-1.jpg") {
+				t.Error("html does not reference the actual .jpg file")
+			}
+		}
+	}
+}
