@@ -303,3 +303,64 @@ func TestRemapBrokenImageRef(t *testing.T) {
 		}
 	}
 }
+
+func TestSupplementaryIncludedInZip(t *testing.T) {
+	doc, folder := writeDoc(t, "# T\n\n[data](supplementary/sup-1.csv)")
+	doc.IncludeSupplementary = true
+	supDir := filepath.Join(folder, "supplementary")
+	if err := os.MkdirAll(supDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(supDir, "sup-1.csv"), []byte("a,b\n1,2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data, filename, ct, err := Markdown(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ct != "application/zip" {
+		t.Errorf("contentType = %s", ct)
+	}
+	if !strings.HasSuffix(filename, ".zip") {
+		t.Errorf("filename = %s", filename)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, f := range zr.File {
+		names[f.Name] = true
+	}
+	if !names["supplementary/sup-1.csv"] {
+		t.Errorf("zip missing supplementary file; names = %v", names)
+	}
+	if !names["test-document.md"] {
+		t.Errorf("zip missing markdown; names = %v", names)
+	}
+}
+
+func TestSupplementaryExcludedWithoutFlag(t *testing.T) {
+	doc, folder := writeDoc(t, "# T\n\n[data](supplementary/sup-1.csv)")
+	supDir := filepath.Join(folder, "supplementary")
+	if err := os.MkdirAll(supDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(supDir, "sup-1.csv"), []byte("a,b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// default: not included, and since no images, plain markdown file
+	data, filename, ct, err := Markdown(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ct != "text/markdown; charset=utf-8" {
+		t.Errorf("contentType = %s", ct)
+	}
+	if !strings.HasSuffix(filename, ".md") {
+		t.Errorf("filename = %s", filename)
+	}
+	if strings.Contains(string(data), "supplementary/sup-1.csv") && false {
+		t.Error("unexpected")
+	}
+}

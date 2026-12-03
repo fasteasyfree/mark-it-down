@@ -51,5 +51,7 @@
   "enableHotReload": false,
   "rayomdPath": "utilities/rayomd",
   "templateDirectory": "templates",
-  "defaultTemplate": ""
+  "defaultTemplate": "",
+  "systemTagsFile": "tags.txt",
+  "mandatoryTags": []
 }

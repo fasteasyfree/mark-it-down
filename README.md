@@ -56,14 +56,15 @@ main keys:
 - `logLevel`, `logDirectory`, `logRetentionDays`, `importFolder`,
   `importScanIntervalSeconds`, `lockTTLSeconds`,
   `lockConfirmTimeoutSeconds`, `maxVersionsPerDocument`,
-  `tempFileMaxAgeSeconds`, `tags`, `preApprovedTags`, `enableHotReload`.
+  `tempFileMaxAgeSeconds`, `tags`, `preApprovedTags`, `enableHotReload`,
+  `systemTagsFile` (default `tags.txt`), `mandatoryTags` (default `[]`).
 
 ## Features
 
 - **Document store** — filesystem-backed, shard-organized by document ID,
   browsable without the app; `meta.json` sidecars (title, tags, status,
   timestamps, lock state).
-- **Editing** — TOAST UI Editor (vendored), scratch-sync with a 1.5s debounce,
+- **Editing** — TOAST UI Editor (vendored), temporary-version auto-save with a 1.5s debounce,
   checkout-gated commits with a required comment, tags, history restore,
   delete. Checkouts are required before editing; everything else is read-only.
 - **Version history** — timestamped snapshots on commit; browsable/restorable
@@ -72,16 +73,32 @@ main keys:
   (alt text), referenced by relative path; pruned by the image-cleanup job.
 - **Tags & search** — tag filtering (multi-tag, wildcard), status/author/
   date filters, token-presence text search over title/first paragraph/image
-  descriptions; recent-documents widget on the homepage.
+  descriptions; recent-documents widget on the homepage. Tag editing supports
+  suggestions from existing + system tags (`tags.txt`), multi-tag entry
+  (space or a suggestion locks one in, Add/Enter commits the whole set),
+  system tags (available for selection, never required) and mandatory tags
+  (`mandatoryTags` config; commits and tag updates are rejected until every
+  mandatory tag is present).
+- **Supplementary files** — drag-and-drop or the sidebar "Add file" button
+  attaches extra files to a document (stored in `supplementary/`). Each file
+  gets a markdown link inserted at the cursor; unreferenced files are
+  pruned by the cleanup job once they are unreferenced in every markdown
+  version (current + history). Markdown/HTML exports can include the
+  `supplementary/` folder in the zip ("Include supplementary files in the
+  zip" checkbox).
 - **Export** — Markdown (plain `.md`, or a zip with the `images/` folder when
   images exist), HTML (same zip behaviour), and PDF via the rayomd CLI
   (`utilities/rayomd`) with the option hidden when the executable is missing.
 - **Templates** — markdown templates in `templates/`; creation form has a
   Template dropdown (Blank + each template, configured default).
 - **Scheduled jobs & management** — scanner, lock reaper, temp sweeper,
-  image cleanup, reconciler, cache rebuilder, log purging, document importer;
-  admin management page with live intervals (human-readable), manual
-  invocation and live config editing (no restart).
+  image cleanup (also cleans unreferenced supplementary files), reconciler,
+  cache rebuilder, log purging, document importer; admin management page
+  with live intervals (human-readable), manual invocation and live config
+  editing (no restart). The form exposes the live-applicable keys — including
+  `maxVersionsPerDocument`, `systemTagsFile`, `mandatoryTags`,
+  `templateDirectory`, `defaultTemplate`, `rayomdPath` — while keys that
+  require a restart are deliberately not editable.
 - **Locking** — multi-user checkout with TTL, confirm-timeout, persisted
   across restart (startup reconciliation), admin force-unlock.
 - **Dev-mode user switcher** — header `<select>` over configured dev accounts

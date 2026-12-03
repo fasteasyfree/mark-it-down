@@ -61,18 +61,26 @@ const Editor = (() => {
   // recovered by inverting the mapping (extensions tracked in imageExtById).
   function canonicalToDisplay(md) {
     if (!md || !currentDocId) return md || '';
-    return md.replace(/images\/([A-Za-z0-9_-]+)\.(png|jpe?g|gif|webp)/gi, (m, id, ext) => {
+    let out = md.replace(/images\/([A-Za-z0-9_-]+)\.(png|jpe?g|gif|webp)/gi, (m, id, ext) => {
       imageExtById.set(id, ext.toLowerCase());
       return `/api/documents/${encodeURIComponent(currentDocId)}/images/${encodeURIComponent(id)}`;
     });
+    out = out.replace(/supplementary\/([A-Za-z0-9._-]+)/g, (m, name) => {
+      return `/api/documents/${encodeURIComponent(currentDocId)}/supplementary/${encodeURIComponent(name)}`;
+    });
+    return out;
   }
 
   function displayToCanonical(md) {
     if (!md) return '';
-    return md.replace(/\/api\/documents\/[^/)]+\/images\/([A-Za-z0-9_-]+)/g, (m, id) => {
+    let out = md.replace(/\/api\/documents\/[^/)]+\/images\/([A-Za-z0-9_-]+)/g, (m, id) => {
       const ext = imageExtById.get(id) || 'png';
       return `images/${id}.${ext}`;
     });
+    out = out.replace(/\/api\/documents\/[^/)]+\/supplementary\/([A-Za-z0-9._-]+)/g, (m, name) => {
+      return `supplementary/${name}`;
+    });
+    return out;
   }
 
   // --- upload flow ----------------------------------------------------------

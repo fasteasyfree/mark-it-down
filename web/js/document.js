@@ -41,6 +41,9 @@
     btnLock: $('#btn-lock'),
     btnUnlock: $('#btn-unlock'),
     tagChips: $('#tag-chips'),
+    pendingTagChips: $('#pending-tag-chips'),
+    mandatoryTags: $('#mandatory-tags'),
+    tagSuggest: $('#tag-suggest'),
     tagForm: $('#tag-form'),
     commitCard: $('#side-commit-card'),
     sidebarToggle: $('#btn-sidebar'),
@@ -54,6 +57,12 @@
     historyList: $('#history-list'),
     btnDelete: $('#btn-delete'),
     btnDeleteConfirm: $('#btn-delete-confirm'),
+    fileInput: $('#file-input'),
+    addFileBtn: $('#btn-add-file'),
+    supplementaryList: $('#supplementary-list'),
+    includeSupplementRow: $('#include-supplement-row'),
+    includeSupplement: $('#include-supplement'),
+    dropOverlay: $('#drop-overlay'),
     downloadFormat: $('#download-format'),
     btnDownload: $('#btn-download'),
     downloadNote: $('#download-note'),
@@ -94,6 +103,7 @@
     lastActivityAt: null,   // last editor/user activity (idle detection)
     confirmWindowMs: 30000, // confirm-prompt window (seconds -> ms), server-configured
     pendingScratch: null,   // scratch content loaded during loadDocument (not yet displayed)
+    supplementary: [],      // supplementary files reported by the server
   };
 
   // ---------- helpers ----------
@@ -197,6 +207,7 @@
     state.lockedBy = doc.lockedBy || '';
     state.isLockedByOther = !!doc.lockedBy && !mine;
     state.temp = !!doc.temp;
+    state.supplementary = Array.isArray(doc.supplementary) ? doc.supplementary : [];
     state.tempUser = doc.tempUser || '';
     state.tempLastUpdatedAt = doc.tempLastUpdatedAt || '';
     state.lockExpiresAt = doc.lockExpiresAt || '';
@@ -278,7 +289,11 @@
     });
     Editor.setValue(state.body);
 
+    // Reset any pending (not-yet-committed) tags and load the suggestion data.
+    pendingTags.length = 0;
+    loadTagSuggestions();
     renderTags();
+    renderSupplementary();
 
     // Scratch handling when the user is NOT holding the checkout: restore the
     // scratch (auto-checkout) when it is newer than the committed document,
@@ -325,7 +340,7 @@
     try {
       await Api.acquireLock(state.currentId);
     } catch (err) {
-      showBanner('Could not restore the checkout: ' + err.message + ' — your scratch version is still saved.', 'warn');
+      showBanner('Could not restore the checkout: ' + err.message + ' — your temporary version is still saved.', 'warn');
       applyLockUI(state.lockedBy || '');
       showScratchPrompt(otherLocked, meta);
       return;
@@ -344,35 +359,73 @@
     Editor.setValue(state.body);
     applyLockUI(state.lockedBy);
     updateCommitButton();
-    showBanner('Your document was restored from your scratch version.', 'info');
+    showBanner('Your document was restored from your temporary version.', 'info');
   }
 
-  // Prompt (overlay) to download the scratch version and purge it.
+  // Prompt (overlay) to download the temporary version and purge it.
+  // Not dismissible via Enter or click-outside — the user must choose.
   function showScratchPrompt(otherLocked, meta) {
     forceUnlockMode = 'scratch';
     const stale = meta && !meta.scratchNewer;
     const reason = otherLocked
       ? 'Someone else has the document checked out.'
       : stale
-        ? 'Your scratch version is older than the committed document.'
-        : 'Your scratch version is still saved.';
-    showForceUnlockOverlay({
-      eyebrow: 'Scratch saved',
-      title: 'Your changes are still in the scratch version',
-      text: reason + ' Download a markdown copy of your scratch version to keep it. The scratch file will then be purged.',
-      buttons: [{
-        label: 'Download scratch & purge',
-        primary: true,
-        onClick: async () => {
-          hideForceUnlockOverlay();
-          await downloadScratchAndPurge();
-        },
-      }, {
-        label: 'View current document',
-        primary: false,
-        onClick: () => hideForceUnlockOverlay(),
-      }],
-    });
+        ? 'Your temporary version is older than the committed document.'
+        : 'Your temporary version is still saved.';
+    const eyebrow = 'Temporary version saved';
+    const title = 'Your changes are still in the temporary version';
+    const text = reason + ' Download a markdown copy of your temporary version to keep it. The temporary version will then be purged.';
+    let confirmArmed = false;
+
+    function renderButtons() {
+      showForceUnlockOverlay({
+        eyebrow,
+        title,
+        text,
+        dismissable: false,
+        buttons: [
+          {
+            label: 'I want to keep it (Download & purge)',
+            primary: true,
+            onClick: async () => {
+              hideForceUnlockOverlay();
+              await downloadScratchAndPurge();
+            },
+          },
+          {
+            label: confirmArmed ? 'Are you sure?' : 'Just delete it (purge only)',
+            primary: confirmArmed,
+            onClick: async () => {
+              if (!confirmArmed) {
+                confirmArmed = true;
+                renderButtons();
+                return;
+              }
+              hideForceUnlockOverlay();
+              await purgeTempOnly();
+            },
+          },
+        ],
+      });
+    }
+
+    renderButtons();
+  }
+
+  // Purge the temporary version without downloading it.
+  async function purgeTempOnly() {
+    if (!state.currentId) return;
+    try {
+      await Api.purgeTemp(state.currentId);
+      state.temp = false;
+      state.tempUser = '';
+      state.tempLastUpdatedAt = '';
+      state.inScratch = false;
+      showBanner('Temporary version purged.', 'info');
+      await loadDocument(state.currentId);
+    } catch (err) {
+      showBanner('Temporary version purge failed: ' + err.message, 'warn');
+    }
   }
 
   function formatDate(s) {
@@ -557,13 +610,32 @@
     els.btnLock.hidden = true;
     els.btnUnlock.hidden = false;
     Editor.setReadOnly(false);
-    // checkout-gated management UI — show immediately (this branch is hit
-    // directly by acquireLock, bypassing the applyLockUI wrapper)
-    if (els.tagForm) els.tagForm.hidden = false;
-    if (els.commitCard) els.commitCard.hidden = false;
-    // reflect editing state in CSS (body.is-editing) — same as the wrapper
-    setEditingClass();
+    syncSidebarControls();
     updateCommitButton();
+  }
+
+  // Enables/disables the checkout-gated sidebar controls and the CSS class
+  // that drives the "is editing" styling. Call this from any path that flips
+  // state.isEditing — otherwise the sidebar stays disabled until the next
+  // poll re-renders the lock UI.
+  function syncSidebarControls() {
+    els.tagInput.disabled = !state.isEditing;
+    els.tagAdd.disabled = !state.isEditing;
+    els.titleInput.readOnly = !state.isEditing;
+    // tags form only while checked out — tags always display
+    if (els.tagForm) els.tagForm.hidden = !state.isEditing;
+    // commit + delete live in a card that only appears while checked out
+    if (els.commitCard) els.commitCard.hidden = !state.isEditing;
+    // Delete is destructive — only enabled while we hold the checkout.
+    els.btnDelete.disabled = !state.isEditing;
+    // Supplementary file uploads require the checkout.
+    if (els.addFileBtn) els.addFileBtn.disabled = !state.isEditing;
+    if (!state.isEditing) {
+      // reset any armed confirm state
+      els.btnDeleteConfirm.hidden = true;
+      els.btnDelete.hidden = false;
+    }
+    setEditingClass();
   }
 
   async function acquireLock() {
@@ -658,7 +730,7 @@
     state.inScratch = true;
     state.lastActivityAt = Date.now();
     if (!state.isEditing) { setScratch('', ''); return; }
-    setScratch('Saving scratch…', 'saving');
+    setScratch('Saving temporary…', 'saving');
     clearTimeout(state.scratchTimer);
     state.scratchTimer = setTimeout(() => saveScratch(), 1500);
   }
@@ -672,10 +744,10 @@
       if (releaseArmed && els.releaseWarning && !els.releaseWarning.hidden) {
         els.releaseWarning.textContent = 'Releasing the checkout will lose any unsaved changes. Click Confirm release after the 3-second countdown to release.';
       }
-      setScratch('Scratch saved', 'saved');
+      setScratch('Temporary saved', 'saved');
     } catch (err) {
-      setScratch('Scratch save failed', '');
-      showBanner('Scratch save failed: ' + err.message, 'warn');
+      setScratch('Temporary save failed', '');
+      showBanner('Temporary save failed: ' + err.message, 'warn');
     }
   }
 
@@ -718,6 +790,119 @@
   });
 
   // ---------- tags ----------
+  // Pending tags are locked-in but not yet persisted (space bar or a
+  // suggestion picks one). Enter / Add commits the whole pending set.
+  const pendingTags = [];
+  let tagSuggestions = []; // library + system + mandatory tags for suggestions
+  let tagMandatory = [];  // mandatory tags (shown as required, enforced server-side)
+  let tagSuggestActive = -1;
+  let tagSuggestionsVisible = false;
+
+  function normTag(raw) {
+    return (raw || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/^-+|-+$/g, '');
+  }
+
+  function chosenTags() {
+    const committed = state.tags.map((t) => t.toLowerCase());
+    return committed.concat(pendingTags.map((t) => t.toLowerCase()));
+  }
+
+  function filterSuggestions(prefix) {
+    const needle = normTag(prefix);
+    if (!needle) return [];
+    const chosen = new Set(chosenTags());
+    const out = [];
+    for (const t of tagSuggestions) {
+      if (chosen.has(t)) continue;
+      if (t.includes(needle)) out.push(t);
+    }
+    return out.slice(0, 8);
+  }
+
+  function renderTagSuggestions() {
+    const input = els.tagInput;
+    const list = els.tagSuggest;
+    if (!list) return;
+    const active = tagSuggestionsVisible && els.tagInput.value.trim().length > 0 ? filterSuggestions(els.tagInput.value) : [];
+    if (active.length === 0) {
+      list.hidden = true;
+      list.innerHTML = '';
+      input.setAttribute('aria-expanded', 'false');
+      tagSuggestActive = -1;
+      return;
+    }
+    list.innerHTML = '';
+    active.forEach((tag, i) => {
+      const li = document.createElement('li');
+      li.className = 'tag-suggest-item' + (i === tagSuggestActive ? ' is-active' : '');
+      li.role = 'option';
+      li.textContent = tag;
+      li.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        lockInPending(tag);
+      });
+      list.appendChild(li);
+    });
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+  }
+
+  function renderPendingTags() {
+    const wrap = els.pendingTagChips;
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    if (pendingTags.length === 0) {
+      wrap.hidden = true;
+      return;
+    }
+    wrap.hidden = false;
+    for (const tag of pendingTags) {
+      const chip = document.createElement('span');
+      chip.className = 'tag-chip pending';
+      chip.textContent = tag;
+      if (state.isEditing) {
+        const x = document.createElement('button');
+        x.className = 'tag-remove';
+        x.textContent = '×';
+        x.setAttribute('aria-label', `Remove pending tag ${tag}`);
+        x.type = 'button';
+        x.addEventListener('click', () => {
+          pendingTags.splice(pendingTags.indexOf(tag), 1);
+          renderPendingTags();
+          renderTagSuggestions();
+          updateCommitButton();
+        });
+        chip.appendChild(x);
+      }
+      wrap.appendChild(chip);
+    }
+  }
+
+  function renderMandatoryTags() {
+    const wrap = els.mandatoryTags;
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    if (!tagMandatory || tagMandatory.length === 0) {
+      wrap.hidden = true;
+      return;
+    }
+    wrap.hidden = false;
+    const committed = new Set(state.tags.map((t) => t.toLowerCase()));
+    const pending = new Set(pendingTags.map((t) => t.toLowerCase()));
+    const title = document.createElement('span');
+    title.className = 'mandatory-tags-label muted-sm';
+    title.textContent = 'Required:';
+    wrap.appendChild(title);
+    for (const tag of tagMandatory) {
+      const have = committed.has(tag) || pending.has(tag);
+      const chip = document.createElement('span');
+      chip.className = 'mandatory-tag' + (have ? ' is-met' : ' is-missing');
+      chip.textContent = tag;
+      chip.title = have ? 'Required — present' : 'Required — missing';
+      wrap.appendChild(chip);
+    }
+  }
+
   function renderTags() {
     els.tagChips.innerHTML = '';
     for (const tag of state.tags) {
@@ -741,6 +926,9 @@
       empty.textContent = 'No tags yet.';
       els.tagChips.appendChild(empty);
     }
+    renderPendingTags();
+    renderMandatoryTags();
+    renderTagSuggestions();
   }
 
   async function persistTags(nextTags) {
@@ -753,22 +941,66 @@
       state.tags = prev;
       renderTags();
       showBanner('Tag update failed: ' + err.message);
+      throw err;
     }
   }
 
-  function addTag() {
-    const tag = els.tagInput.value.trim().toLowerCase();
-    if (!tag) return;
-    if (state.tags.some((t) => t.toLowerCase() === tag)) {
-      els.tagInput.value = '';
-      return;
+  async function commitPendingTags() {
+    // Lock in the tag currently in the input (if any) and commit everything.
+    const typed = normTag(els.tagInput.value);
+    if (typed && !state.tags.includes(typed) && !pendingTags.includes(typed)) {
+      pendingTags.push(typed);
     }
     els.tagInput.value = '';
-    persistTags([...state.tags, tag]);
+    renderTagSuggestions();
+    if (pendingTags.length === 0) return;
+    const next = [...state.tags, ...pendingTags];
+    const pending = [...pendingTags];
+    pendingTags.length = 0;
+    renderPendingTags();
+    try {
+      await persistTags(next);
+      renderMandatoryTags();
+    } catch (_) {
+      // persistTags re-rendered; restore the pending set so the user can fix
+      pendingTags.push(...pending);
+      renderPendingTags();
+      renderMandatoryTags();
+    }
+  }
+
+  function lockInPending(tag) {
+    tag = normTag(tag);
+    if (!tag) return;
+    if (state.tags.map((t) => t.toLowerCase()).includes(tag) || pendingTags.includes(tag)) {
+      els.tagInput.value = '';
+      renderTagSuggestions();
+      return;
+    }
+    pendingTags.push(tag);
+    els.tagInput.value = '';
+    renderPendingTags();
+    renderMandatoryTags();
+    renderTagSuggestions();
+    tagSuggestActive = -1;
+    updateCommitButton();
   }
 
   function removeTag(tag) {
-    persistTags(state.tags.filter((t) => t !== tag));
+    persistTags(state.tags.filter((t) => t !== tag)).catch(() => {});
+  }
+
+  async function loadTagSuggestions() {
+    try {
+      const data = await Api.listTags();
+      tagSuggestions = Array.isArray(data.existingTags) ? data.existingTags : [];
+      tagMandatory = Array.isArray(data.mandatoryTags) ? data.mandatoryTags : [];
+    } catch (_) {
+      tagSuggestions = [];
+      tagMandatory = [];
+    }
+    renderMandatoryTags();
+    renderTagSuggestions();
   }
 
   // ---------- metadata edits ----------
@@ -898,14 +1130,101 @@
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
 
-  async function doDownload(format) {
+  // ---------- supplementary files ----------
+  function renderSupplementary() {
+    const list = els.supplementaryList;
+    if (!list) return;
+    list.innerHTML = '';
+    const files = state.supplementary || [];
+    if (files.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'supplementary-empty';
+      li.textContent = 'No supplementary files yet.';
+      list.appendChild(li);
+    } else {
+      for (const f of files) {
+        const li = document.createElement('li');
+        li.className = 'supplementary-file';
+        const a = document.createElement('a');
+        a.href = `/api/documents/${encodeURIComponent(state.currentId)}/supplementary/${encodeURIComponent(f.name)}`;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.textContent = f.name;
+        a.title = `${f.name} (${Math.round((f.sizeBytes || 0) / 1024)} KB)`;
+        li.appendChild(a);
+        list.appendChild(li);
+      }
+    }
+    if (els.includeSupplementRow) {
+      const has = files.length > 0;
+      els.includeSupplementRow.hidden = !has;
+      if (has) {
+        const label = els.includeSupplementRow.querySelector(':scope > span, :scope > text');
+      }
+    }
+  }
+
+  function insertMarkdownLink(text, href) {
+    const link = `[${text}](${href})`;
+    // Insert at the caret when the editor is in edit mode; otherwise append.
+    try {
+      const inst = Editor.getInstance();
+      if (inst && typeof inst.insertText === 'function') {
+        inst.insertText(`\n${link}\n`);
+        return;
+      }
+    } catch (_) {}
+    const value = Editor.getValue();
+    const next = (value.endsWith('\n') ? value : value + '\n') + link + '\n';
+    Editor.setValue(next);
+    onEditorChange(next);
+  }
+
+  async function uploadSupplementaryFiles(files) {
+    if (!state.currentId) return;
+    const list = Array.from(files || []).filter((f) => f && f.size > 0);
+    if (list.length === 0) return;
+    if (!state.isEditing) {
+      showBanner('Acquire a checkout to add files.', 'warn');
+      return;
+    }
+    const filesToUpload = list.slice(0, 10);
+    for (const file of filesToUpload) {
+      try {
+        const res = await Api.uploadSupplementary(state.currentId, file);
+        const storedName = res && res.name;
+        if (storedName) {
+          insertMarkdownLink(file.name, `supplementary/${storedName}`);
+        }
+      } catch (err) {
+        showBanner(`Upload failed: ${err.message}`, 'warn');
+      }
+    }
+    if (filesToUpload.length < list.length) {
+      showBanner(`Only the first ${filesToUpload.length} files were uploaded.`, 'warn');
+    }
+    await refreshSupplementaryList();
+  }
+
+  async function refreshSupplementaryList() {
+    try {
+      const res = await Api.listSupplementary(state.currentId);
+      state.supplementary = (res && res.files) || [];
+    } catch (_) {
+      // fall back to the cached payload
+    }
+    renderSupplementary();
+  }
+
+  async function doDownload(format, includeSupplement) {
     if (!state.currentId) return;
     if (els.btnDownload) els.btnDownload.disabled = true;
     try {
-      const res = await Api.download(state.currentId, format);
+      const res = await Api.download(state.currentId, format, { includeSupplement: !!includeSupplement });
       triggerBlobDownload(res.blob, res.filename || (format === 'html' ? `${state.currentId}.html` : `${state.currentId}.md`));
+      const hasFiles = !!includeSupplement && (state.supplementary || []).length > 0;
       const note = format === 'md' || format === 'html'
-        ? `${format === 'md' ? 'Markdown' : 'HTML'} downloaded (zip when the document has images).`
+        ? `${format === 'md' ? 'Markdown' : 'HTML'} downloaded (zip when the document has images or ${hasFiles ? 'supplementary files' : 'images'}).`
         : 'PDF downloaded.';
       if (els.downloadNote) els.downloadNote.textContent = note;
     } catch (err) {
@@ -927,17 +1246,61 @@
       state.tempUser = '';
       state.tempLastUpdatedAt = '';
       state.inScratch = false;
-      showBanner('Scratch version downloaded and purged.', 'info');
+      showBanner('Temporary version downloaded and purged.', 'info');
       // re-render the committed document (editor may currently show scratch)
       await loadDocument(state.currentId);
     } catch (err) {
-      showBanner('Scratch download failed: ' + err.message, 'warn');
+      showBanner('Temporary version download failed: ' + err.message, 'warn');
     }
   }
 
   if (els.btnDownload) {
     els.btnDownload.addEventListener('click', () => {
-      doDownload(els.downloadFormat ? els.downloadFormat.value : 'md');
+      const format = els.downloadFormat ? els.downloadFormat.value : 'md';
+      const includeSupplement = !!(els.includeSupplement && els.includeSupplement.checked && (state.supplementary || []).length > 0);
+      doDownload(format, includeSupplement);
+    });
+  }
+
+  // Upload via file picker button
+  if (els.addFileBtn && els.fileInput) {
+    els.addFileBtn.addEventListener('click', () => els.fileInput.click());
+    els.fileInput.addEventListener('change', () => {
+      const files = Array.from(els.fileInput.files || []);
+      els.fileInput.value = '';
+      uploadSupplementaryFiles(files);
+    });
+  }
+
+  // Drag-and-drop onto the document window
+  const dropZone = els.viewerView;
+  if (dropZone) {
+    let dragCounter = 0;
+    const show = () => { if (els.dropOverlay) els.dropOverlay.hidden = false; };
+    const hide = () => { if (els.dropOverlay) els.dropOverlay.hidden = true; };
+    dropZone.addEventListener('dragenter', (e) => {
+      if (!e.dataTransfer) return;
+      if (!Array.from(e.dataTransfer.types || []).includes('Files')) return;
+      dragCounter++;
+      show();
+    });
+    dropZone.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer) return;
+      if (!Array.from(e.dataTransfer.types || []).includes('Files')) return;
+      e.preventDefault();
+    });
+    dropZone.addEventListener('dragleave', (e) => {
+      dragCounter = Math.max(0, dragCounter - 1);
+      if (dragCounter === 0) hide();
+    });
+    dropZone.addEventListener('drop', (e) => {
+      if (!e.dataTransfer) return;
+      if (!Array.from(e.dataTransfer.types || []).includes('Files')) return;
+      e.preventDefault();
+      hide();
+      dragCounter = 0;
+      const files = Array.from(e.dataTransfer.files || []);
+      uploadSupplementaryFiles(files);
     });
   }
 
@@ -956,7 +1319,7 @@
     forceUnlockMode = null;
   }
 
-  function showForceUnlockOverlay({ eyebrow, title, text, buttons }) {
+  function showForceUnlockOverlay({ eyebrow, title, text, buttons, dismissable = true }) {
     if (!els.forceUnlockOverlay) return;
     if (els.forceUnlockEyebrow) els.forceUnlockEyebrow.textContent = eyebrow || 'Checkout lost';
     els.forceUnlockTitle.textContent = title;
@@ -973,6 +1336,10 @@
       });
       els.forceUnlockActions.appendChild(b);
     }
+    // The dismiss hint only makes sense for dismissable overlays.
+    const hint = els.forceUnlockOverlay.querySelector('.force-unlock-dismiss');
+    if (hint) hint.hidden = !dismissable;
+    els.forceUnlockOverlay.dataset.dismissable = dismissable ? '1' : '0';
     els.forceUnlockOverlay.hidden = false;
   }
 
@@ -1005,7 +1372,7 @@
     showForceUnlockOverlay({
       title: 'You are about to be forcefully unlocked',
       eyebrow: 'About to expire',
-      text: 'Your checkout is about to expire because you appear to be idle. Press Enter or click anywhere to keep editing — your scratch version is saved.',
+      text: 'Your checkout is about to expire because you appear to be idle. Press Enter or click anywhere to keep editing — your temporary version is saved.',
       buttons: [{
         label: 'Keep editing (renew checkout)',
         primary: true,
@@ -1046,7 +1413,7 @@
       // Scratch exists — honor the metadata ages + lock state.
       if (!otherLocked && meta.scratchNewer) {
         // Nobody re-checked-out and the scratch is newer: resume editing.
-        text = 'Your changes were saved to the scratch version. Nobody else has updated the document — you can check out and continue editing.';
+        text = 'Your changes were saved to the temporary version. Nobody else has updated the document — you can check out and continue editing.';
         buttons.push({
           label: 'Resume editing',
           primary: true,
@@ -1057,11 +1424,11 @@
         });
       } else {
         // Someone else checked out (or the scratch is stale): keep my changes.
-        text = 'Your changes were saved to the scratch version. ' + (otherLocked
+        text = 'Your changes were saved to the temporary version. ' + (otherLocked
           ? 'Someone else has the document checked out — download a markdown copy of your changes. They will be purged after download.'
-          : 'Your scratch version is older than the committed document — download a markdown copy of your changes. They will be purged after download.');
+          : 'Your temporary version is older than the committed document — download a markdown copy of your changes. They will be purged after download.');
         buttons.push({
-          label: 'Download my changes & purge scratch',
+          label: 'Download my changes & purge temporary',
           primary: true,
           onClick: async () => {
             hideForceUnlockOverlay();
@@ -1071,7 +1438,7 @@
       }
     } else {
       // No scratch to keep — fall back to the committed document.
-      text = 'Your changes were saved to the scratch version. ' + (otherLocked
+      text = 'Your changes were saved to the temporary version. ' + (otherLocked
         ? 'The document was updated by someone else while you were away.'
         : 'No one else has updated the document.');
       buttons.push({
@@ -1133,16 +1500,22 @@
     showBanner('Checkout renewed — resumed editing.', 'info');
   }
 
-  // Overlay dismiss: Enter or click anywhere outside the card.
+  // Overlay dismiss: Enter or click anywhere outside the card. Overlays
+  // that are explicitly non-dismissable (e.g. the temporary-version prompt)
+  // ignore both — the user must take an action on the buttons.
+  function overlayDismissible() {
+    return !!els.forceUnlockOverlay && els.forceUnlockOverlay.dataset.dismissable !== '0';
+  }
   if (els.forceUnlockOverlay) {
     els.forceUnlockOverlay.addEventListener('click', (e) => {
+      if (!overlayDismissible()) return;
       // Clicking anywhere on the overlay dismisses it (action buttons stop
       // propagation and handle their own action).
       dismissForceUnlockOverlay();
     });
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
-      if (els.forceUnlockOverlay && !els.forceUnlockOverlay.hidden && !(e.target instanceof HTMLButtonElement)) {
+      if (els.forceUnlockOverlay && !els.forceUnlockOverlay.hidden && overlayDismissible() && !(e.target instanceof HTMLButtonElement)) {
         e.preventDefault();
         dismissForceUnlockOverlay();
       }
@@ -1290,10 +1663,62 @@
   }
 
   // ---------- wire tags ----------
-  els.tagInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && state.isEditing) { e.preventDefault(); addTag(); }
+  els.tagInput.addEventListener('focus', () => {
+    tagSuggestionsVisible = true;
+    renderTagSuggestions();
   });
-  els.tagAdd.addEventListener('click', () => { if (state.isEditing) addTag(); });
+  els.tagInput.addEventListener('input', () => {
+    tagSuggestActive = -1;
+    tagSuggestionsVisible = true;
+    renderTagSuggestions();
+  });
+  els.tagInput.addEventListener('keydown', (e) => {
+    if (!state.isEditing) return;
+    if (e.key === ' ') {
+      // space locks in the current input as a pending tag
+      e.preventDefault();
+      lockInPending(els.tagInput.value);
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (tagSuggestActive >= 0) {
+        const item = els.tagSuggest.querySelectorAll('.tag-suggest-item')[tagSuggestActive];
+        if (item) { lockInPending(item.textContent); return; }
+      }
+      commitPendingTags();
+      return;
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      commitPendingTags();
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const n = els.tagSuggest.querySelectorAll('.tag-suggest-item').length;
+      if (n === 0) return;
+      tagSuggestActive = e.key === 'ArrowDown'
+        ? Math.min(tagSuggestActive + 1, n - 1)
+        : (tagSuggestActive <= 0 ? -1 : tagSuggestActive - 1);
+      renderTagSuggestions();
+      return;
+    }
+    if (e.key === 'Escape') {
+      els.tagInput.value = '';
+      tagSuggestionsVisible = false;
+      renderTagSuggestions();
+      return;
+    }
+  });
+  // hide the dropdown on blur; keep it briefly so suggestion clicks land
+  els.tagInput.addEventListener('blur', () => {
+    setTimeout(() => {
+      tagSuggestionsVisible = false;
+      renderTagSuggestions();
+    }, 130);
+  });
+  els.tagAdd.addEventListener('click', () => { if (state.isEditing) commitPendingTags(); });
 
   // ---------- image prompt ----------
   els.imagePromptForm.addEventListener('submit', (e) => {
@@ -1375,21 +1800,6 @@
   const origApplyLockUI = applyLockUI;
   applyLockUI = function (lockedBy) {
     origApplyLockUI(lockedBy);
-    // reflect management section editability
-    els.tagInput.disabled = !state.isEditing;
-    els.tagAdd.disabled = !state.isEditing;
-    els.titleInput.readOnly = !state.isEditing;
-    // tags form only while checked out — tags always display
-    if (els.tagForm) els.tagForm.hidden = !state.isEditing;
-    // commit + delete live in a card that only appears while checked out
-    if (els.commitCard) els.commitCard.hidden = !state.isEditing;
-    // Delete is destructive — only enabled while we hold the checkout.
-    els.btnDelete.disabled = !state.isEditing;
-    if (!state.isEditing) {
-      // reset any armed confirm state
-      els.btnDeleteConfirm.hidden = true;
-      els.btnDelete.hidden = false;
-    }
-    setEditingClass();
+    syncSidebarControls();
   };
 })();

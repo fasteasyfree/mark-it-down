@@ -20,6 +20,8 @@ import (
 	"github.com/mark-it-down/mark-it-down/internal/locks"
 	"github.com/mark-it-down/mark-it-down/internal/logging"
 	"github.com/mark-it-down/mark-it-down/internal/metadata"
+	"github.com/mark-it-down/mark-it-down/internal/tags"
+	"sync/atomic"
 )
 
 func main() {
@@ -78,6 +80,19 @@ func main() {
 	accounts := make([]auth.DevAccount, 0, len(cfg.DevTestAccounts))
 	for _, a := range cfg.DevTestAccounts {
 		accounts = append(accounts, auth.DevAccount{Username: a.Username, Role: auth.Role(a.Role)})
+	}
+
+	maxVersions := new(atomic.Int32)
+	maxVersions.Store(int32(cfg.MaxVersionsPerDocument))
+
+	// System tags + mandatory tags registry (loaded from the tags file at
+	// startup; refreshed live via the management page).
+	tagRegistry := tags.New()
+	if err := tagRegistry.LoadSystemFile(cfg.Resolve(cfg.SystemTagsFile)); err != nil {
+		log.Printf("tags: could not load system tags file: %v", err)
+	}
+	if err := tagRegistry.SetMandatory(cfg.MandatoryTags); err != nil {
+		log.Printf("tags: invalid mandatory tags: %v", err)
 	}
 
 	// Loggers: one daily file per category (system schedules/maintenance,
@@ -148,15 +163,24 @@ func main() {
 		})
 	}
 
+	rayomdPath := &api.AtomicString{}
+	rayomdPath.Set(cfg.Resolve(cfg.RayomdPath))
+	templatesDir := &api.AtomicString{}
+	templatesDir.Set(cfg.Resolve(cfg.TemplateDirectory))
+	defaultTemplate := &api.AtomicString{}
+	defaultTemplate.Set(cfg.DefaultTemplate)
+
 	deps := api.Deps{
 		Library:    lib,
 		Meta:       metaSvc,
 		LockMgr:    lockMgr,
 		Accounts:   accounts,
 		ActionsLog: actionsLog,
-		RayomdPath:     cfg.Resolve(cfg.RayomdPath),
-		TemplatesDir:    cfg.Resolve(cfg.TemplateDirectory),
-		DefaultTemplate: cfg.DefaultTemplate,
+		RayomdPath:     rayomdPath,
+		TemplatesDir:    templatesDir,
+		DefaultTemplate: defaultTemplate,
+		Tags:            tagRegistry,
+		MaxVersionsPerDocument: maxVersions,
 		Mgmt: &api.MgmtDeps{
 			Runner:     runner,
 			Live:       live,
@@ -164,6 +188,12 @@ func main() {
 			SystemLog:  systemLog,
 			ActionsLog: actionsLog,
 			ConfigPath: *configPath,
+			Tags:       tagRegistry,
+			SystemTagsFile: cfg.Resolve(cfg.SystemTagsFile),
+			RayomdPath: rayomdPath,
+			TemplatesDir: templatesDir,
+			DefaultTemplate: defaultTemplate,
+			MaxVersionsPerDocument: maxVersions,
 		},
 	}
 	handlers := api.NewHandlers(deps)

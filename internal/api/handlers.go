@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/mark-it-down/mark-it-down/internal/logging"
@@ -22,11 +23,34 @@ import (
 	"github.com/mark-it-down/mark-it-down/internal/locks"
 	"github.com/mark-it-down/mark-it-down/internal/metadata"
 	"github.com/mark-it-down/mark-it-down/internal/search"
+	"github.com/mark-it-down/mark-it-down/internal/supplementary"
+	"github.com/mark-it-down/mark-it-down/internal/tags"
 	"github.com/mark-it-down/mark-it-down/internal/versioning"
 	"net/url"
 
 	"github.com/mark-it-down/mark-it-down/internal/auth"
 )
+
+// AtomicString is a goroutine-safe string holder so the management page can
+// update configuration values live without restarting the server.
+type AtomicString struct{ v atomic.Value }
+
+func (a *AtomicString) String() string {
+	if a == nil {
+		return ""
+	}
+	if s, ok := a.v.Load().(string); ok {
+		return s
+	}
+	return ""
+}
+
+func (a *AtomicString) Set(s string) {
+	if a == nil {
+		return
+	}
+	a.v.Store(s)
+}
 
 func lockManager(h *Handlers) *locks.Manager {
 	if h.Deps.LockMgr != nil {
@@ -81,12 +105,18 @@ type Deps struct {
 	Mgmt *MgmtDeps
 	// RayomdPath is the resolved path to the rayomd executable used for PDF
 	// export. Empty disables the PDF download option.
-	RayomdPath string
+	RayomdPath *AtomicString
 	// TemplatesDir is the resolved directory containing markdown templates.
-	TemplatesDir string
+	TemplatesDir *AtomicString
 	// DefaultTemplate is the configured default template name (plain .md file
 	// name, or empty for "Blank").
-	DefaultTemplate string
+	DefaultTemplate *AtomicString
+	// Tags carries the live system/mandatory tag sets (loaded from tags.txt at
+	// startup and refreshed via the management page). Optional.
+	Tags *tags.Registry
+	// MaxVersionsPerDocument is the live per-document version cap used when
+	// pruning history after a commit. nil = keep all versions.
+	MaxVersionsPerDocument *atomic.Int32
 }
 
 // MetaService wraps metadata load/save for a document (injected).
@@ -120,9 +150,15 @@ func (h *Handlers) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// GET /api/tags — system tags + mandatory tags + existing tags (for suggestions)
+	if parts[0] == "tags" && len(parts) == 1 && r.Method == http.MethodGet {
+		h.listTags(w, r)
+		return
+	}
+
 	// GET /api/export/options — which export formats are available
 	if parts[0] == "export" && len(parts) == 2 && parts[1] == "options" && r.Method == http.MethodGet {
-		writeJSON(w, http.StatusOK, map[string]any{"pdf": export.PDFAvailable(h.Deps.RayomdPath)})
+		writeJSON(w, http.StatusOK, map[string]any{"pdf": export.PDFAvailable(h.Deps.RayomdPath.String())})
 		return
 	}
 
@@ -219,6 +255,11 @@ func (h *Handlers) handleDocuments(w http.ResponseWriter, r *http.Request, parts
 	// /api/documents/{id}/lock
 	if parts[2] == "lock" {
 		h.handleLock(w, r, id, parts)
+		return
+	}
+	// /api/documents/{id}/supplementary/...
+	if parts[2] == "supplementary" {
+		h.handleSupplementary(w, r, id, parts)
 		return
 	}
 	// /api/documents/{id}/temp
@@ -363,12 +404,12 @@ func (h *Handlers) listDocuments(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) listTemplates(w http.ResponseWriter, r *http.Request) {
-	tl, err := templates.List(h.Deps.TemplatesDir)
+	tl, err := templates.List(h.Deps.TemplatesDir.String())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"templates": tl, "defaultTemplate": h.Deps.DefaultTemplate})
+	writeJSON(w, http.StatusOK, map[string]any{"templates": tl, "defaultTemplate": h.Deps.DefaultTemplate.String()})
 }
 
 func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
@@ -388,7 +429,7 @@ func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(body.Template) != "" {
-		content, err := templates.Load(h.Deps.TemplatesDir, body.Template)
+		content, err := templates.Load(h.Deps.TemplatesDir.String(), body.Template)
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, "template: "+err.Error())
 			return
@@ -460,6 +501,11 @@ func (h *Handlers) getDocument(w http.ResponseWriter, r *http.Request, id string
 		doc["lockedBy"] = meta.LockedBy
 		doc["lockExpiresAt"] = meta.LockExpiresAt
 	}
+	if folder, err := library.ResolveExisting(h.Library.Root, id); err == nil {
+		if info, err := supplementary.List(filepath.Join(folder, "supplementary")); err == nil {
+			doc["supplementary"] = info
+		}
+	}
 	writeJSON(w, http.StatusOK, doc)
 }
 
@@ -495,6 +541,15 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	// Prune old versions beyond the configured per-document cap (best-effort).
+	if h.Deps.MaxVersionsPerDocument != nil {
+		if max := int(h.Deps.MaxVersionsPerDocument.Load()); max >= 1 {
+			if _, err := versioning.Prune(filepath.Join(folder, "history"), max); err != nil {
+				// Pruning is non-fatal; log nothing and move on.
+				_ = err
+			}
+		}
+	}
 	// Update meta
 	if body.Title != "" {
 		meta.Title = body.Title
@@ -504,6 +559,10 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 	}
 	meta.ApplyUpdated("api")
 	if err := meta.Validate(h.Meta.PreApprovedTags, h.Meta.TagsPolicy); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := h.mandatoryError(meta.Tags); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -553,6 +612,10 @@ func (h *Handlers) updateMeta(w http.ResponseWriter, r *http.Request, id string)
 	}
 	meta.ApplyUpdated("api")
 	if err := meta.Validate(h.Meta.PreApprovedTags, h.Meta.TagsPolicy); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := h.mandatoryError(meta.Tags); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -719,6 +782,9 @@ func (h *Handlers) handleDownload(w http.ResponseWriter, r *http.Request, id str
 		title = meta.Title
 	}
 	doc := export.Document{ID: id, Title: title, Body: content, Folder: folder}
+	// Optional: include supplementary files in the zip (md/html only).
+	doc.IncludeSupplementary = strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("includeSupplement")), "1") ||
+		strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("includeSupplement")), "true")
 	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
 	if format == "" {
 		format = "md"
@@ -731,11 +797,11 @@ func (h *Handlers) handleDownload(w http.ResponseWriter, r *http.Request, id str
 	case "html":
 		data, filename, contentType, err = export.HTML(doc)
 	case "pdf":
-		if !export.PDFAvailable(h.Deps.RayomdPath) {
+		if !export.PDFAvailable(h.Deps.RayomdPath.String()) {
 			writeError(w, http.StatusServiceUnavailable, "PDF export is unavailable: the rayomd executable was not found")
 			return
 		}
-		data, filename, contentType, err = export.PDF(doc, h.Deps.RayomdPath)
+		data, filename, contentType, err = export.PDF(doc, h.Deps.RayomdPath.String())
 	default:
 		writeError(w, http.StatusBadRequest, "unsupported format (use md, html or pdf)")
 		return

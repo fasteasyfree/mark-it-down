@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/mark-it-down/mark-it-down/internal/config"
 	"github.com/mark-it-down/mark-it-down/internal/jobs"
 	"github.com/mark-it-down/mark-it-down/internal/locks"
 	"github.com/mark-it-down/mark-it-down/internal/logging"
+	"github.com/mark-it-down/mark-it-down/internal/tags"
 )
 
 // MgmtDeps carries the collaborators needed by the management endpoints.
@@ -25,6 +27,15 @@ type MgmtDeps struct {
 	SystemLog  *logging.Logger
 	ActionsLog *logging.Logger
 	ConfigPath string
+	// Tags carries the live system/mandatory tag registry (optional).
+	Tags *tags.Registry
+	// SystemTagsFile is the resolved path of the tags.txt file (optional).
+	SystemTagsFile string
+	// Live-tunable knobs (mirror the Deps fields; set by applyConfigChanges).
+	RayomdPath           *AtomicString
+	TemplatesDir         *AtomicString
+	DefaultTemplate      *AtomicString
+	MaxVersionsPerDocument *atomic.Int32
 }
 
 // jobIntervalKeys are the jobIntervalsSeconds keys that are editable live.
@@ -43,6 +54,12 @@ var editableConfigKeys = []string{
 	"logRetentionDays",
 	"importFolder",
 	"importScanIntervalSeconds",
+	"maxVersionsPerDocument",
+	"systemTagsFile",
+	"mandatoryTags",
+	"templateDirectory",
+	"defaultTemplate",
+	"rayomdPath",
 }
 
 func (h *Handlers) mgmtRequired(w http.ResponseWriter, r *http.Request) bool {
@@ -249,6 +266,25 @@ func (h *Handlers) applyConfigChanges(cfg *config.Config) {
 			h.Deps.Mgmt.ActionsLog.SetLevel(lvl)
 		}
 	}
+	// live-tunable runtime knobs
+	if h.Deps.Mgmt.RayomdPath != nil {
+		h.Deps.Mgmt.RayomdPath.Set(cfg.Resolve(cfg.RayomdPath))
+	}
+	if h.Deps.Mgmt.TemplatesDir != nil {
+		h.Deps.Mgmt.TemplatesDir.Set(cfg.Resolve(cfg.TemplateDirectory))
+	}
+	if h.Deps.Mgmt.DefaultTemplate != nil {
+		h.Deps.Mgmt.DefaultTemplate.Set(cfg.DefaultTemplate)
+	}
+	if h.Deps.Mgmt.MaxVersionsPerDocument != nil {
+		h.Deps.Mgmt.MaxVersionsPerDocument.Store(int32(cfg.MaxVersionsPerDocument))
+	}
+	if h.Deps.Mgmt.Tags != nil {
+		_ = h.Deps.Mgmt.Tags.SetMandatory(cfg.MandatoryTags)
+		if h.Deps.Mgmt.SystemTagsFile != "" {
+			_ = h.Deps.Mgmt.Tags.LoadSystemFile(h.Deps.Mgmt.SystemTagsFile)
+		}
+	}
 }
 
 // mergeJobIntervals replaces provided keys in the existing jobIntervalsSeconds.
@@ -293,6 +329,12 @@ func editableConfigSnapshot(cfg *config.Config) map[string]any {
 		"logRetentionDays":       cfg.LogRetentionDays,
 		"importFolder":          cfg.ImportFolder,
 		"importScanIntervalSeconds": cfg.ImportScanIntervalSeconds,
+		"maxVersionsPerDocument": cfg.MaxVersionsPerDocument,
+		"systemTagsFile":         cfg.SystemTagsFile,
+		"mandatoryTags":          cfg.MandatoryTags,
+		"templateDirectory":      cfg.TemplateDirectory,
+		"defaultTemplate":        cfg.DefaultTemplate,
+		"rayomdPath":             cfg.RayomdPath,
 	}
 }
 

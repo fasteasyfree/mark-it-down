@@ -20,6 +20,10 @@ func newTemplateServer(t *testing.T) (*httptest.Server, string) {
 		t.Fatal(err)
 	}
 	metaSvc := &MetaService{PreApprovedTags: []string{}, TagsPolicy: "open"}
+	tplDirAtomic := &AtomicString{}
+	tplDirAtomic.Set(tplDir)
+	defTemplate := &AtomicString{}
+	defTemplate.Set("notes.md")
 	lib, err := library.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -28,8 +32,8 @@ func newTemplateServer(t *testing.T) (*httptest.Server, string) {
 		Library:        lib,
 		Meta:           metaSvc,
 		Accounts:       []auth.DevAccount{{Username: "admin.cara", Role: "admin"}},
-		TemplatesDir:   tplDir,
-		DefaultTemplate: "notes.md",
+		TemplatesDir:   tplDirAtomic,
+		DefaultTemplate: defTemplate,
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/api/", auth.DevMiddleware([]auth.DevAccount{

@@ -23,6 +23,12 @@
       logRetention: $('#cfg-log-retention'),
       importFolder: $('#cfg-import-folder'),
       importInterval: $('#cfg-import-interval'),
+      maxVersions: $('#cfg-max-versions'),
+      systemTagsFile: $('#cfg-system-tags-file'),
+      mandatoryTags: $('#cfg-mandatory-tags'),
+      templateDir: $('#cfg-template-dir'),
+      defaultTemplate: $('#cfg-default-template'),
+      rayomdPath: $('#cfg-rayomd-path'),
     },
   };
 
@@ -188,6 +194,12 @@
     els.fields.logRetention.value = config.logRetentionDays != null ? String(config.logRetentionDays) : '';
     els.fields.importFolder.value = config.importFolder || '';
     els.fields.importInterval.value = config.importScanIntervalSeconds != null ? String(config.importScanIntervalSeconds) : '';
+    els.fields.maxVersions.value = config.maxVersionsPerDocument != null ? String(config.maxVersionsPerDocument) : '';
+    els.fields.systemTagsFile.value = config.systemTagsFile || '';
+    els.fields.mandatoryTags.value = Array.isArray(config.mandatoryTags) ? config.mandatoryTags.join(', ') : (config.mandatoryTags || '');
+    els.fields.templateDir.value = config.templateDirectory || '';
+    els.fields.defaultTemplate.value = config.defaultTemplate || '';
+    els.fields.rayomdPath.value = config.rayomdPath || '';
   }
 
   async function loadJobs() {
@@ -222,6 +234,12 @@
       logRetentionDays: parseInt(els.fields.logRetention.value, 10) || 0,
       importFolder: els.fields.importFolder.value.trim(),
       importScanIntervalSeconds: parseInt(els.fields.importInterval.value, 10) || 0,
+      maxVersionsPerDocument: parseInt(els.fields.maxVersions.value, 10) || 0,
+      systemTagsFile: els.fields.systemTagsFile.value.trim(),
+      mandatoryTags: els.fields.mandatoryTags.value.split(',').map((t) => t.trim()).filter(Boolean),
+      templateDirectory: els.fields.templateDir.value.trim(),
+      defaultTemplate: els.fields.defaultTemplate.value.trim(),
+      rayomdPath: els.fields.rayomdPath.value.trim(),
     };
   }
 

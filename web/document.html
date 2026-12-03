@@ -84,6 +84,9 @@
             <button id="btn-back-current" type="button" class="btn btn-outline btn-sm">Back to current</button>
           </div>
 
+          <div id="drop-overlay" class="drop-overlay" aria-hidden="true" hidden>
+            <div class="drop-overlay-card">Drop files to attach to this document</div>
+          </div>
           <div class="editor-frame">
             <div id="image-prompt" class="image-prompt" hidden>
               <div class="image-prompt-head">
@@ -116,13 +119,18 @@
               <button id="btn-unlock" class="btn btn-outline" hidden>Release checkout</button>
               <button id="btn-force-unlock" class="btn btn-outline btn-sm" hidden>Force unlock (admin)</button>
             </div>
-            <p class="muted-sm">Editing, scratch-save, commits, tags, history restores and delete all require a checkout.</p>
+            <p class="muted-sm">Editing, temporary auto-save, commits, tags, history restores and delete all require a checkout.</p>
             <p id="release-warning" class="release-warning" hidden></p>
 
             <h3 class="side-title">Tags</h3>
             <div id="tag-chips" class="tag-chips"></div>
+            <div id="pending-tag-chips" class="tag-chips pending-tag-chips" hidden></div>
+            <div id="mandatory-tags" class="mandatory-tags" hidden></div>
             <div id="tag-form" class="tag-add" hidden>
-              <input id="tag-input" type="search" placeholder="Add tag + Enter" maxlength="40" aria-label="Add tag" autocomplete="off">
+              <div class="tag-input-wrap">
+                <input id="tag-input" type="search" placeholder="Add tag + space, then Add" maxlength="40" aria-label="Add tag" autocomplete="off" aria-expanded="false" aria-controls="tag-suggest">
+                <ul id="tag-suggest" class="tag-suggest" role="listbox" hidden></ul>
+              </div>
               <button id="tag-add-btn" type="button" class="btn btn-outline btn-sm">Add</button>
             </div>
 
@@ -134,8 +142,20 @@
               <div><dt>By</dt><dd id="meta-by"></dd></div>
             </dl>
 
+            <h3 class="side-title">Files</h3>
+            <p class="muted-sm">Supplementary files attached to this document. You can drag files into the document window or use the button.</p>
+            <ul id="supplementary-list" class="supplementary-list"></ul>
+            <div class="download-row">
+              <button id="btn-add-file" type="button" class="btn btn-outline btn-sm">Add file</button>
+              <input id="file-input" type="file" multiple hidden aria-label="Supplementary files">
+            </div>
+
             <h3 class="side-title">Download</h3>
             <p class="muted-sm">Download the committed document (any state).</p>
+            <label id="include-supplement-row" class="download-checkbox" hidden>
+              <input id="include-supplement" type="checkbox">
+              Include supplementary files in the zip
+            </label>
             <div class="download-row">
               <select id="download-format" class="field-select" aria-label="Download format">
                 <option value="md">Markdown (.md)</option>
@@ -152,7 +172,7 @@
 
           <div class="side-card side-commit" id="side-commit-card" hidden>
             <h3 class="side-title">Commit changes</h3>
-            <p class="muted-sm">Scratch syncs automatically while checked out. Commit to publish a version.</p>
+            <p class="muted-sm">The temporary version auto-saves while checked out. Commit to publish a version.</p>
             <span id="scratch-state" class="scratch-state" aria-live="polite"></span>
             <form id="commit-form" class="commit-bar" novalidate>
               <textarea id="commit-comment" rows="2" maxlength="500" placeholder="Describe this change (required)…"></textarea>

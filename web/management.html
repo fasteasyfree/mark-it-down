@@ -80,6 +80,24 @@
             <label>Import scan interval (seconds)
               <input id="cfg-import-interval" type="number" min="0" step="1">
             </label>
+            <label>Max versions per document
+              <input id="cfg-max-versions" type="number" min="1" step="1">
+            </label>
+            <label>System tags file (relative path)
+              <input id="cfg-system-tags-file" type="text" placeholder="tags.txt">
+            </label>
+            <label>Mandatory tags (comma-separated)
+              <input id="cfg-mandatory-tags" type="text" placeholder="on-call, helpdesk">
+            </label>
+            <label>Template directory (relative path)
+              <input id="cfg-template-dir" type="text" placeholder="templates">
+            </label>
+            <label>Default template (plain .md file name, empty = Blank)
+              <input id="cfg-default-template" type="text" placeholder="">
+            </label>
+            <label>rayomd executable (relative path)
+              <input id="cfg-rayomd-path" type="text" placeholder="utilities/rayomd">
+            </label>
           </div>
           <div class="mgmt-form-actions">
             <button type="submit" id="mgmt-apply" class="btn btn-primary">Apply configuration</button>

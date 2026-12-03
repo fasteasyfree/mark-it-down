@@ -85,6 +85,8 @@ type Config struct {
 	RayomdPath           string                  `json:"rayomdPath"`
 	TemplateDirectory    string                  `json:"templateDirectory"`
 	DefaultTemplate      string                  `json:"defaultTemplate"`
+	SystemTagsFile       string                  `json:"systemTagsFile"`
+	MandatoryTags        []string                `json:"mandatoryTags"`
 	EnableHotReload      bool                     `json:"enableHotReload"`
 }
 
@@ -162,6 +164,9 @@ func (c *Config) applyDefaults() {
 	}
 	if strings.TrimSpace(c.RayomdPath) == "" {
 		c.RayomdPath = "utilities/rayomd"
+	}
+	if strings.TrimSpace(c.SystemTagsFile) == "" {
+		c.SystemTagsFile = "tags.txt"
 	}
 	if strings.TrimSpace(c.TemplateDirectory) == "" {
 		c.TemplateDirectory = "templates"
@@ -305,6 +310,24 @@ func (c *Config) validate() error {
 	}
 	if !filepath.IsAbs(c.TemplateDirectory) && strings.Contains(c.TemplateDirectory, "..") {
 		return &ValidationError{Field: "templateDirectory", Err: fmt.Errorf("must not contain '..' (relative path)")}
+	}
+	if strings.TrimSpace(c.SystemTagsFile) == "" {
+		return &ValidationError{Field: "systemTagsFile", Err: fmt.Errorf("required")}
+	}
+	if !filepath.IsAbs(c.SystemTagsFile) && strings.Contains(c.SystemTagsFile, "..") {
+		return &ValidationError{Field: "systemTagsFile", Err: fmt.Errorf("must not contain '..' (relative path)")}
+	}
+	if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(c.SystemTagsFile)), ".txt") {
+		return &ValidationError{Field: "systemTagsFile", Err: fmt.Errorf("must be a .txt file name")}
+	}
+	for i, t := range c.MandatoryTags {
+		tag := strings.ToLower(strings.TrimSpace(t))
+		if tag == "" {
+			return &ValidationError{Field: fmt.Sprintf("mandatoryTags[%d]", i), Err: fmt.Errorf("must not be empty")}
+		}
+		if strings.ContainsAny(tag, `/\:*?"<>|`) {
+			return &ValidationError{Field: fmt.Sprintf("mandatoryTags[%d]", i), Err: fmt.Errorf("contains invalid characters")}
+		}
 	}
 	if strings.TrimSpace(c.DefaultTemplate) != "" {
 		if strings.ContainsAny(c.DefaultTemplate, `/\`) || strings.Contains(c.DefaultTemplate, "..") {

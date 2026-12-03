@@ -8,6 +8,8 @@ import (
 	"github.com/mark-it-down/mark-it-down/internal/library"
 	"github.com/mark-it-down/mark-it-down/internal/locks"
 	"github.com/mark-it-down/mark-it-down/internal/logging"
+	"github.com/mark-it-down/mark-it-down/internal/supplementary"
+	"github.com/mark-it-down/mark-it-down/internal/versioning"
 )
 
 // Scanner walks the library root, pruning empty shard folders (spec §10).
@@ -127,7 +129,9 @@ func (j *TempSweeper) Run() error {
 	return nil
 }
 
-// ImageCleanup removes unreferenced images (spec §10, §5.3).
+// ImageCleanup removes unreferenced images (spec §10, §5.3). It also removes
+// supplementary files that are not referenced by ANY markdown version
+// (current + historical).
 type ImageCleanup struct {
 	Library  *library.Library
 	Live     *Live
@@ -154,6 +158,17 @@ func (j *ImageCleanup) Run() error {
 		if j.Cleanup != nil {
 			j.Cleanup(imagesDir, body)
 		}
+		// Supplementary files: remove any not referenced by the current or
+		// any historical version.
+		bodies := []string{body}
+		snaps, _ := versioning.Snapshots(filepath.Join(folder, "history"))
+		for _, ts := range snaps {
+			if snap, err := versioning.ReadSnapshot(filepath.Join(folder, "history"), ts); err == nil {
+				bodies = append(bodies, snap)
+			}
+		}
+		supDir := filepath.Join(folder, "supplementary")
+		supplementary.Cleanup(supDir, bodies)
 	}
 	return nil
 }

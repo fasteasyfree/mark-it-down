@@ -943,3 +943,76 @@ body.sidebar-open .sidebar-scrim { display: block; }
   .mgmt-job { grid-template-columns: 1fr; }
   .mgmt-job > button { grid-column: 1; grid-row: auto; justify-self: start; }
 }
+
+/* Pending + suggested tags */
+.pending-tag-chips { margin-top: -2px; }
+.tag-chip.pending {
+  background: var(--accent-tint);
+  border-color: var(--accent);
+  border-style: dashed;
+}
+.tag-input-wrap { position: relative; flex: 1 1 auto; }
+.tag-input-wrap input { width: 100%; }
+.tag-suggest {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  background: var(--panel, #fff);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);
+  max-height: 220px;
+  overflow-y: auto;
+}
+.tag-suggest-item {
+  padding: 6px 8px;
+  font-size: 13px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.tag-suggest-item:hover, .tag-suggest-item.is-active { background: var(--accent-tint); }
+
+/* Mandatory tags */
+.mandatory-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 10px; }
+.mandatory-tags-label { font-size: 11px; }
+.mandatory-tag {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid;
+}
+.mandatory-tag.is-met { background: #14532d; color: #bbf7d0; border-color: #166534; }
+.mandatory-tag.is-missing { background: #450a0a; color: #fca5a5; border-color: #7f1d1d; border-style: dashed; }
+
+/* Supplementary files */
+.supplementary-list { list-style: none; padding: 0; margin: 0 0 8px; display: flex; flex-direction: column; gap: 4px; }
+.supplementary-list .supplementary-file { font-size: 12.5px; }
+.supplementary-list .supplementary-file a { color: var(--accent, #4c9a6e); text-decoration: none; word-break: break-all; }
+.supplementary-list .supplementary-file a:hover { text-decoration: underline; }
+.supplementary-list .supplementary-empty { color: var(--muted); font-size: 12px; }
+.download-checkbox {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12.5px; color: var(--muted);
+  margin: 0 0 6px; cursor: pointer;
+}
+.download-checkbox input { width: auto; margin: 0; }
+.drop-overlay {
+  position: absolute; inset: 0; z-index: 40;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(20, 28, 36, 0.78);
+  border: 2px dashed var(--accent, #4c9a6e);
+  border-radius: 12px;
+  pointer-events: none;
+}
+.drop-overlay-card {
+  font-size: 17px; font-weight: 600; color: #fff;
+  background: rgba(0, 0, 0, 0.45);
+  padding: 14px 22px; border-radius: 10px;
+}
+.drop-overlay[hidden] { display: none; }
+.editor-frame { position: relative; }

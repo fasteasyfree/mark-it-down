@@ -71,13 +71,17 @@ const Api = {
 
   // Download a document in the requested format. Returns a Promise that
   // resolves to { blob, filename } so the caller can save/trigger the save.
-  async download(id, format) {
+  // options.includeSupplement: include supplementary files in the zip.
+  async download(id, format, options = {}) {
     const headers = {};
     if (window.UserSwitcher && typeof window.UserSwitcher.currentUser === 'function') {
       const user = window.UserSwitcher.currentUser();
       if (user) headers['X-Dev-User'] = user;
     }
-    const res = await fetch(`/api/documents/${encodeURIComponent(id)}/download?format=${encodeURIComponent(format)}`, { headers });
+    const qs = new URLSearchParams();
+    qs.set('format', format);
+    if (options.includeSupplement) qs.set('includeSupplement', '1');
+    const res = await fetch(`/api/documents/${encodeURIComponent(id)}/download?${qs.toString()}`, { headers });
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try { const data = await res.json(); msg = data?.error || data?.message || msg; } catch (_) {}
@@ -160,6 +164,25 @@ const Api = {
     return this.request(`/api/documents/${id}/lock/confirm`, {
       method: 'POST', json: true, body: '{}',
     });
+  },
+
+  // Tag suggestions + mandatory tags (system tags live in tags.txt)
+  async listTags() {
+    const res = await fetch('/api/tags');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  },
+
+  // Supplementary files (files stored in <doc>/supplementary/)
+  uploadSupplementary(id, file) {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    return this.request(`/api/documents/${encodeURIComponent(id)}/supplementary`, {
+      method: 'POST', body: form, // no Content-Type — browser sets boundary
+    });
+  },
+  listSupplementary(id) {
+    return this.request(`/api/documents/${encodeURIComponent(id)}/supplementary`, { json: true });
   },
 
   // Images (spec §5.3)

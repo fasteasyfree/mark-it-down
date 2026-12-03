@@ -1,0 +1,5 @@
+# System tags — one tag per line (# comments allowed).
+# These are pre-populated into the system and offered as selection
+# suggestions; they are not required on any document.
+on-call
+helpdesk

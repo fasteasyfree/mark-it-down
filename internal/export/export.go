@@ -24,6 +24,9 @@ type Document struct {
 	Title  string
 	Body   string
 	Folder string // absolute document folder (contains images/)
+	// IncludeSupplementary includes the supplementary/ folder in the zip
+	// (Markdown/HTML exports only).
+	IncludeSupplementary bool
 }
 
 func slugify(s string) string {
@@ -59,6 +62,25 @@ func imageFiles(folder string) ([]string, error) {
 		}
 		ext := strings.ToLower(filepath.Ext(e.Name()))
 		if !imageExts[ext] {
+			continue
+		}
+		out = append(out, e.Name())
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func supplementaryFiles(folder string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(folder, "supplementary"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() {
 			continue
 		}
 		out = append(out, e.Name())
@@ -130,8 +152,15 @@ func Markdown(doc Document) ([]byte, string, string, error) {
 	if err != nil {
 		return nil, "", "", err
 	}
+	var supFiles []string
+	if doc.IncludeSupplementary {
+		supFiles, err = supplementaryFiles(doc.Folder)
+		if err != nil {
+			return nil, "", "", err
+		}
+	}
 	body := remapImageRefs(doc.Body, doc.Folder)
-	if len(images) == 0 {
+	if len(images) == 0 && len(supFiles) == 0 {
 		return []byte(body), name + ".md", "text/markdown; charset=utf-8", nil
 	}
 	var buf bytes.Buffer
@@ -156,6 +185,19 @@ func Markdown(doc Document) ([]byte, string, string, error) {
 			return nil, "", "", err
 		}
 	}
+	for _, file := range supFiles {
+		data, err := os.ReadFile(filepath.Join(doc.Folder, "supplementary", file))
+		if err != nil {
+			return nil, "", "", fmt.Errorf("read supplementary %s: %w", file, err)
+		}
+		w, err := zw.Create("supplementary/" + file)
+		if err != nil {
+			return nil, "", "", err
+		}
+		if _, err := w.Write(data); err != nil {
+			return nil, "", "", err
+		}
+	}
 	if err := zw.Close(); err != nil {
 		return nil, "", "", err
 	}
@@ -172,6 +214,13 @@ func HTML(doc Document) ([]byte, string, string, error) {
 	if err != nil {
 		return nil, "", "", err
 	}
+	var supFiles []string
+	if doc.IncludeSupplementary {
+		supFiles, err = supplementaryFiles(doc.Folder)
+		if err != nil {
+			return nil, "", "", err
+		}
+	}
 	body := remapImageRefs(doc.Body, doc.Folder)
 	var html bytes.Buffer
 	if err := goldmark.Convert([]byte(body), &html); err != nil {
@@ -185,7 +234,7 @@ func HTML(doc Document) ([]byte, string, string, error) {
 		return nil, "", "", fmt.Errorf("sanitize rendered HTML: %w", err)
 	}
 	full := htmlShell(doc.Title, sanitized)
-	if len(images) == 0 {
+	if len(images) == 0 && len(supFiles) == 0 {
 		return []byte(full), name + ".html", "text/html; charset=utf-8", nil
 	}
 	var buf bytes.Buffer
@@ -203,6 +252,19 @@ func HTML(doc Document) ([]byte, string, string, error) {
 			return nil, "", "", fmt.Errorf("read image %s: %w", img, err)
 		}
 		w, err := zw.Create("images/" + img)
+		if err != nil {
+			return nil, "", "", err
+		}
+		if _, err := w.Write(data); err != nil {
+			return nil, "", "", err
+		}
+	}
+	for _, file := range supFiles {
+		data, err := os.ReadFile(filepath.Join(doc.Folder, "supplementary", file))
+		if err != nil {
+			return nil, "", "", fmt.Errorf("read supplementary %s: %w", file, err)
+		}
+		w, err := zw.Create("supplementary/" + file)
 		if err != nil {
 			return nil, "", "", err
 		}
