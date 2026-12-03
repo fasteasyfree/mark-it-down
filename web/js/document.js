@@ -622,6 +622,8 @@
     els.tagInput.disabled = !state.isEditing;
     els.tagAdd.disabled = !state.isEditing;
     els.titleInput.readOnly = !state.isEditing;
+    // Re-render chips: remove buttons only while the checkout is held.
+    renderTags();
     // tags form only while checked out — tags always display
     if (els.tagForm) els.tagForm.hidden = !state.isEditing;
     // commit + delete live in a card that only appears while checked out
@@ -780,6 +782,8 @@
       els.titleInput.value = payload.title;
       state.updatedAt = new Date().toISOString();
       setScratch('Committed', 'saved');
+      els.commitComment.value = '';
+      updateCommitButton();
       showBanner('Committed.', 'info');
       loadHistory();
     } catch (err) {
@@ -987,6 +991,7 @@
   }
 
   function removeTag(tag) {
+    if (!state.isEditing) return;
     persistTags(state.tags.filter((t) => t !== tag)).catch(() => {});
   }
 
@@ -1164,20 +1169,27 @@
     }
   }
 
-  function insertMarkdownLink(text, href) {
-    const link = `[${text}](${href})`;
-    // Insert at the caret when the editor is in edit mode; otherwise append.
+  // Scroll the editor to the very bottom (browser clamps the scroll). The
+  // link is appended at the end of the body, so the viewport follows it.
+  function scrollEditorToEnd() {
     try {
       const inst = Editor.getInstance();
-      if (inst && typeof inst.insertText === 'function') {
-        inst.insertText(`\n${link}\n`);
-        return;
+      if (inst && typeof inst.setScrollTop === 'function') {
+        inst.setScrollTop(1e9);
       }
     } catch (_) {}
+  }
+
+  // Append the link at the bottom of the document (inserting at the caret
+  // would split the document's markdown mid-paragraph) and make it obvious
+  // where it landed by scrolling the editor to the bottom.
+  function appendSupplementaryLink(text, href) {
+    const link = `[${text}](${href})`;
     const value = Editor.getValue();
     const next = (value.endsWith('\n') ? value : value + '\n') + link + '\n';
     Editor.setValue(next);
     onEditorChange(next);
+    setTimeout(() => scrollEditorToEnd(), 60);
   }
 
   async function uploadSupplementaryFiles(files) {
@@ -1194,7 +1206,8 @@
         const res = await Api.uploadSupplementary(state.currentId, file);
         const storedName = res && res.name;
         if (storedName) {
-          insertMarkdownLink(file.name, `supplementary/${storedName}`);
+          appendSupplementaryLink(file.name, `supplementary/${storedName}`);
+          showBanner('File added — the link was appended at the bottom of the document.', 'info');
         }
       } catch (err) {
         showBanner(`Upload failed: ${err.message}`, 'warn');
@@ -1348,12 +1361,21 @@
     hideForceUnlockOverlay();
     forceUnlockMode = null;
     if (mode === 'idle') {
-      // Keep editing: renew the checkout, scratch stays as-is.
-      state.idleWarned = false;
-      Api.confirmLock(state.currentId).then(() => {
-        // refresh the expiry so the next idle stretch can warn again
-        state.lockExpiresAt = '';
-      }).catch(() => {});
+      // Keep editing: renew the checkout, scratch stays as-is. The expiry
+      // timer is cancelled by hideForceUnlockOverlay(); set lastActivityAt
+      // so the idle detector does not re-warn on the very next poll.
+      state.idleWarned = true; // keep suppressed while the renewal is in flight
+      state.lastActivityAt = Date.now();
+      Api.confirmLock(state.currentId).then((res) => {
+        const newExpiry = (res && res.expiresAt) || '';
+        state.lockExpiresAt = newExpiry || state.lockExpiresAt || '';
+        state.idleWarned = false;   // allow the next idle stretch to warn
+        state.lastActivityAt = Date.now();
+        renderActivity();
+      }).catch((err) => {
+        state.idleWarned = false;   // renew failed — let the warning re-appear
+        showBanner('Could not renew checkout: ' + err.message, 'warn');
+      });
     }
     if (fallback) fallback();
   }

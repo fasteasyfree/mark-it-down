@@ -26,7 +26,15 @@ func (h *Handlers) handleSupplementary(w http.ResponseWriter, r *http.Request, i
 	supDir := filepath.Join(folder, "supplementary")
 	switch r.Method {
 	case http.MethodPost:
-		if err := r.ParseMultipartForm(25 * 1024 * 1024); err != nil {
+		maxBytes := int64(supplementary.DefaultMaxBytes)
+		if h.Deps.MaxSupplementaryBytes != nil {
+			if v := h.Deps.MaxSupplementaryBytes.Load(); v > 0 {
+				maxBytes = v
+			}
+		}
+		// ParseMultipartForm must be able to hold at most maxBytes + 1 MiB of
+		// overhead.
+		if err := r.ParseMultipartForm(maxBytes + 1024*1024); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid multipart body: "+err.Error())
 			return
 		}
@@ -36,7 +44,7 @@ func (h *Handlers) handleSupplementary(w http.ResponseWriter, r *http.Request, i
 			return
 		}
 		defer file.Close()
-		name, size, err := supplementary.Upload(supDir, file, header.Filename)
+		name, size, err := supplementary.Upload(supDir, file, header.Filename, int(maxBytes))
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return

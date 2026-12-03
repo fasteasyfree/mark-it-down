@@ -53,5 +53,6 @@
   "templateDirectory": "templates",
   "defaultTemplate": "",
   "systemTagsFile": "tags.txt",
-  "mandatoryTags": []
+  "mandatoryTags": [],
+  "maxSupplementaryBytes": 26214400
 }

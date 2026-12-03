@@ -117,6 +117,9 @@ type Deps struct {
 	// MaxVersionsPerDocument is the live per-document version cap used when
 	// pruning history after a commit. nil = keep all versions.
 	MaxVersionsPerDocument *atomic.Int32
+	// MaxSupplementaryBytes is the live cap on a single supplementary upload
+	// (bytes). nil = package default (25 MiB).
+	MaxSupplementaryBytes *atomic.Int64
 }
 
 // MetaService wraps metadata load/save for a document (injected).

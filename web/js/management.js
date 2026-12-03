@@ -29,6 +29,7 @@
       templateDir: $('#cfg-template-dir'),
       defaultTemplate: $('#cfg-default-template'),
       rayomdPath: $('#cfg-rayomd-path'),
+      maxSupplementary: $('#cfg-max-supplementary'),
     },
   };
 
@@ -198,8 +199,38 @@
     els.fields.systemTagsFile.value = config.systemTagsFile || '';
     els.fields.mandatoryTags.value = Array.isArray(config.mandatoryTags) ? config.mandatoryTags.join(', ') : (config.mandatoryTags || '');
     els.fields.templateDir.value = config.templateDirectory || '';
-    els.fields.defaultTemplate.value = config.defaultTemplate || '';
     els.fields.rayomdPath.value = config.rayomdPath || '';
+    els.fields.maxSupplementary.value = config.maxSupplementaryBytes != null ? String(config.maxSupplementaryBytes) : '';
+    loadTemplateOptions(config.defaultTemplate || '').catch(() => {});
+  }
+
+  // Populate the default-template dropdown from the live templates folder.
+  async function loadTemplateOptions(selected) {
+    const select = els.fields.defaultTemplate;
+    if (!select) return;
+    // Preserve the currently selected value across reloads.
+    const current = selected != null ? selected : select.value;
+    select.innerHTML = '<option value="">Blank (no default)</option>';
+    try {
+      const res = await Api.listTemplates();
+      for (const t of res.templates || []) {
+        const opt = document.createElement('option');
+        opt.value = t.name;
+        opt.textContent = t.label || t.name;
+        select.appendChild(opt);
+      }
+    } catch (_) {
+      // leave the dropdown with just the Blank option
+    }
+    if (current && !Array.from(select.options).some((o) => o.value === current)) {
+      // The configured default is no longer present — keep it as a disabled
+      // option so the user sees it and can re-pick.
+      const opt = document.createElement('option');
+      opt.value = current;
+      opt.textContent = `${current} (missing)`;
+      select.appendChild(opt);
+    }
+    if (current) select.value = current;
   }
 
   async function loadJobs() {
@@ -240,6 +271,7 @@
       templateDirectory: els.fields.templateDir.value.trim(),
       defaultTemplate: els.fields.defaultTemplate.value.trim(),
       rayomdPath: els.fields.rayomdPath.value.trim(),
+      maxSupplementaryBytes: parseInt(els.fields.maxSupplementary.value, 10) || 0,
     };
   }
 

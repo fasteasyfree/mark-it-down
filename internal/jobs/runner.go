@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/mark-it-down/mark-it-down/internal/logging"
 )
 
 // Job is a single scheduled task.
@@ -138,6 +140,17 @@ type Runner struct {
 	statsMu  sync.Mutex
 	stats    map[string]*jobStats
 	now      func() time.Time // test hook
+	// Logger receives one line per job run (scheduled or manual) with the
+	// outcome — optional; when nil, no logging is performed.
+	Logger *logging.Logger
+}
+
+// SetLogger attaches a logger that records each job run (scheduled or
+// manual) and its outcome.
+func (r *Runner) SetLogger(l *logging.Logger) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.Logger = l
 }
 
 type jobStats struct {
@@ -332,15 +345,32 @@ func (r *Runner) runJob(j Job, manual bool) {
 		}
 	}()
 	r.record(j, manual, started, status, errMsg)
-	if status != "ok" {
-		// Log to the system logger if attached (done by caller); keep stderr too
-		// for the dev console. The actions/job log is handled by the logging
-		// package in the API layer.
-		if manual {
-			// Manual runs are also recorded as user actions.
-			// (handled by caller via injected action logger)
-		}
+	r.logRun(j, manual, started, status, errMsg)
+}
+
+// logRun writes one line per job run (scheduled or manual) to the system
+// log: name, mode, outcome, duration and error (if any).
+func (r *Runner) logRun(j Job, manual bool, started time.Time, status string, errMsg string) {
+	r.mu.Lock()
+	logger := r.Logger
+	r.mu.Unlock()
+	if logger == nil {
+		return
 	}
+	mode := "scheduled"
+	if manual {
+		mode = "manual"
+	}
+	dur := r.now().Sub(started)
+	if status == "ok" {
+		logger.Info("job %s completed (%s, %s)", j.Name(), mode, dur.Round(time.Millisecond))
+		return
+	}
+	if status == "panicked" {
+		logger.Error("job %s panicked (%s, %s): %s", j.Name(), mode, dur.Round(time.Millisecond), errMsg)
+		return
+	}
+	logger.Error("job %s failed (%s, %s): %s", j.Name(), mode, dur.Round(time.Millisecond), errMsg)
 }
 
 // RunnerCount is a test helper.

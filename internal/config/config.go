@@ -88,6 +88,9 @@ type Config struct {
 	SystemTagsFile       string                  `json:"systemTagsFile"`
 	MandatoryTags        []string                `json:"mandatoryTags"`
 	EnableHotReload      bool                     `json:"enableHotReload"`
+	// MaxSupplementaryBytes caps one supplementary upload (bytes). 0 means
+	// "unset" — defaults to the package default (25 MiB).
+	MaxSupplementaryBytes int64                   `json:"maxSupplementaryBytes"`
 }
 
 // TagsPolicy returns the effective tag policy (spec §2.3).
@@ -170,6 +173,9 @@ func (c *Config) applyDefaults() {
 	}
 	if strings.TrimSpace(c.TemplateDirectory) == "" {
 		c.TemplateDirectory = "templates"
+	}
+	if c.MaxSupplementaryBytes <= 0 {
+		c.MaxSupplementaryBytes = 25 * 1024 * 1024
 	}
 	if c.JobIntervals.LogPurging <= 0 {
 		c.JobIntervals.LogPurging = 86400
@@ -319,6 +325,12 @@ func (c *Config) validate() error {
 	}
 	if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(c.SystemTagsFile)), ".txt") {
 		return &ValidationError{Field: "systemTagsFile", Err: fmt.Errorf("must be a .txt file name")}
+	}
+	if c.MaxSupplementaryBytes < 1024 {
+		return &ValidationError{Field: "maxSupplementaryBytes", Err: fmt.Errorf("must be >= 1024")}
+	}
+	if c.MaxSupplementaryBytes > 100*1024*1024 {
+		return &ValidationError{Field: "maxSupplementaryBytes", Err: fmt.Errorf("must be <= 104857600 (100 MiB)")}
 	}
 	for i, t := range c.MandatoryTags {
 		tag := strings.ToLower(strings.TrimSpace(t))

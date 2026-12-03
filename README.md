@@ -17,6 +17,14 @@ go build -o markitdown ./cmd/server
 ./markitdown -config conf/config.json
 ```
 
+Options:
+
+- `-config <path>` — path to the config file (default `conf/config.json`).
+- `-developer-mode` / `-d` — run in developer mode; a banner is printed at
+  the console and recorded in the system log so the running process is
+  unambiguous.
+- `-h` / `-?` — print the available options and exit.
+
 ## Deploy (test build)
 
 `../deploy/` — a sibling folder of this repository — holds the isolated test
@@ -58,6 +66,8 @@ main keys:
   `lockConfirmTimeoutSeconds`, `maxVersionsPerDocument`,
   `tempFileMaxAgeSeconds`, `tags`, `preApprovedTags`, `enableHotReload`,
   `systemTagsFile` (default `tags.txt`), `mandatoryTags` (default `[]`).
+  `maxSupplementaryBytes` — cap on one supplementary-file upload in bytes
+  (default 25 MiB; 1024–100 MiB).
 
 ## Features
 
@@ -80,25 +90,30 @@ main keys:
   (`mandatoryTags` config; commits and tag updates are rejected until every
   mandatory tag is present).
 - **Supplementary files** — drag-and-drop or the sidebar "Add file" button
-  attaches extra files to a document (stored in `supplementary/`). Each file
-  gets a markdown link inserted at the cursor; unreferenced files are
-  pruned by the cleanup job once they are unreferenced in every markdown
-  version (current + history). Markdown/HTML exports can include the
-  `supplementary/` folder in the zip ("Include supplementary files in the
-  zip" checkbox).
+  attaches extra files to a document (stored in `supplementary/` under a
+  sanitized form of the original filename, with a numeric suffix on
+  collision). Each file gets a markdown link appended at the bottom of the
+  document (the editor scrolls to it); unreferenced files — files not
+  referenced by any markdown version (current or historical) — are pruned
+  by the cleanup job. Markdown/HTML exports can include the `supplementary/`
+  folder in the zip ("Include supplementary files in the zip" checkbox).
+  The per-file cap is configurable via `maxSupplementaryBytes`.
 - **Export** — Markdown (plain `.md`, or a zip with the `images/` folder when
   images exist), HTML (same zip behaviour), and PDF via the rayomd CLI
   (`utilities/rayomd`) with the option hidden when the executable is missing.
 - **Templates** — markdown templates in `templates/`; creation form has a
   Template dropdown (Blank + each template, configured default).
 - **Scheduled jobs & management** — scanner, lock reaper, temp sweeper,
-  image cleanup (also cleans unreferenced supplementary files), reconciler,
-  cache rebuilder, log purging, document importer; admin management page
+  image cleanup (also cleans unreferenced supplementary files; both checks
+  consider every markdown version, current + historical), reconciler,
+  cache rebuilder, log purging, document importer. Every job run is recorded
+  in the `system*.log` file (`scheduled` or `manual`). Admin management page
   with live intervals (human-readable), manual invocation and live config
   editing (no restart). The form exposes the live-applicable keys — including
   `maxVersionsPerDocument`, `systemTagsFile`, `mandatoryTags`,
-  `templateDirectory`, `defaultTemplate`, `rayomdPath` — while keys that
-  require a restart are deliberately not editable.
+  `templateDirectory`, `defaultTemplate` (as a drop-down of the templates in
+  the active templates folder), `rayomdPath`, `maxSupplementaryBytes` — while
+  keys that require a restart are deliberately not editable.
 - **Locking** — multi-user checkout with TTL, confirm-timeout, persisted
   across restart (startup reconciliation), admin force-unlock.
 - **Dev-mode user switcher** — header `<select>` over configured dev accounts

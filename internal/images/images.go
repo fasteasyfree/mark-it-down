@@ -106,9 +106,11 @@ func refID(path string) string {
 	return strings.TrimSuffix(base, base[dot:])
 }
 
-// Cleanup deletes images no longer referenced by the current document body
-// (spec §2.7, §5.3). Returns the list of deleted image IDs.
-func Cleanup(imagesDir, currentBody string) ([]string, error) {
+// Cleanup deletes images no longer referenced by ANY of the given markdown
+// bodies (the current body plus every historical version) — an image is only
+// deleted when no markdown version references it (spec §2.7, §5.3).
+// Returns the list of deleted image IDs.
+func Cleanup(imagesDir string, bodies []string) ([]string, error) {
 	entries, err := os.ReadDir(imagesDir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -116,7 +118,12 @@ func Cleanup(imagesDir, currentBody string) ([]string, error) {
 		}
 		return nil, err
 	}
-	refs := ImageRefs(currentBody)
+	refs := map[string]bool{}
+	for _, b := range bodies {
+		for id := range ImageRefs(b) {
+			refs[id] = true
+		}
+	}
 	var deleted []string
 	imageIDs := map[string]bool{}
 	for _, e := range entries {

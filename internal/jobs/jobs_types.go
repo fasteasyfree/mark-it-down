@@ -131,11 +131,12 @@ func (j *TempSweeper) Run() error {
 
 // ImageCleanup removes unreferenced images (spec §10, §5.3). It also removes
 // supplementary files that are not referenced by ANY markdown version
-// (current + historical).
+// (current + historical). Both checks consider every markdown body (current
+// and historical) so a file referenced by an older version is never pruned.
 type ImageCleanup struct {
 	Library  *library.Library
 	Live     *Live
-	Cleanup  func(imagesDir, currentBody string) ([]string, error)
+	Cleanup  func(imagesDir string, bodies []string) ([]string, error)
 }
 
 func (j *ImageCleanup) Name() string     { return "imageCleanup" }
@@ -155,11 +156,8 @@ func (j *ImageCleanup) Run() error {
 		if err != nil {
 			continue
 		}
-		if j.Cleanup != nil {
-			j.Cleanup(imagesDir, body)
-		}
-		// Supplementary files: remove any not referenced by the current or
-		// any historical version.
+		// Collect the current body + every historical version so files
+		// referenced by any version are never pruned.
 		bodies := []string{body}
 		snaps, _ := versioning.Snapshots(filepath.Join(folder, "history"))
 		for _, ts := range snaps {
@@ -167,6 +165,11 @@ func (j *ImageCleanup) Run() error {
 				bodies = append(bodies, snap)
 			}
 		}
+		if j.Cleanup != nil {
+			j.Cleanup(imagesDir, bodies)
+		}
+		// Supplementary files: remove any not referenced by any markdown
+		// version (current + historical).
 		supDir := filepath.Join(folder, "supplementary")
 		supplementary.Cleanup(supDir, bodies)
 	}

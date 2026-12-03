@@ -93,7 +93,10 @@ func TestImageCleanupWiring(t *testing.T) {
 	j := &ImageCleanup{
 		Library: lib,
 		Live:    testLive(),
-		Cleanup: func(imagesDir, body string) ([]string, error) {
+		Cleanup: func(imagesDir string, bodies []string) ([]string, error) {
+			if len(bodies) == 0 {
+				t.Error("expected at least one body (the current one)")
+			}
 			return []string{"img-a"}, nil
 		},
 	}

@@ -87,7 +87,7 @@ func TestCleanup(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "img-b.png"), png, 0o644)
 	os.WriteFile(filepath.Join(dir, "img-a.json"), []byte(`{}`), 0o644)
 	os.WriteFile(filepath.Join(dir, "img-b.json"), []byte(`{}`), 0o644)
-	deleted, err := Cleanup(dir, "referenced: images/img-a.png")
+	deleted, err := Cleanup(dir, []string{"referenced: images/img-a.png"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestCleanup(t *testing.T) {
 }
 
 func TestCleanupMissingDir(t *testing.T) {
-	deleted, err := Cleanup(filepath.Join(t.TempDir(), "nope"), "anything")
+	deleted, err := Cleanup(filepath.Join(t.TempDir(), "nope"), []string{"anything"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,5 +116,28 @@ func TestReadSidecarMissing(t *testing.T) {
 	s, err := ReadSidecar(t.TempDir(), "nope")
 	if err != nil || s != nil {
 		t.Fatalf("got %v, %v", s, err)
+	}
+}
+
+func TestCleanupAcrossHistoricalBodies(t *testing.T) {
+	dir := t.TempDir()
+	png := pngBytes(t)
+	os.WriteFile(filepath.Join(dir, "img-hist.png"), png, 0o644)
+	os.WriteFile(filepath.Join(dir, "img-hist.json"), []byte(`{}`), 0o644)
+	os.WriteFile(filepath.Join(dir, "img-unused.png"), png, 0o644)
+	// current body does NOT reference img-hist; the historical body does.
+	deleted, err := Cleanup(dir, []string{
+		"# current body (no images)",
+		"# historical body\n\n![pic](images/img-hist.png)",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// only the unreferenced image is deleted
+	if len(deleted) != 1 || deleted[0] != "img-unused" {
+		t.Fatalf("deleted = %v", deleted)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "img-hist.png")); err != nil {
+		t.Fatal("img-hist.png must survive a historical reference")
 	}
 }

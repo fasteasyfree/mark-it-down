@@ -92,11 +92,17 @@
             <label>Template directory (relative path)
               <input id="cfg-template-dir" type="text" placeholder="templates">
             </label>
-            <label>Default template (plain .md file name, empty = Blank)
-              <input id="cfg-default-template" type="text" placeholder="">
+            <label>Default template
+              <select id="cfg-default-template">
+                <option value="">Blank (no default)</option>
+              </select>
+              <span class="mgmt-hint">Templates from the active templates folder (shown below the Template directory field).</span>
             </label>
             <label>rayomd executable (relative path)
               <input id="cfg-rayomd-path" type="text" placeholder="utilities/rayomd">
+            </label>
+            <label>Max supplementary file size (bytes)
+              <input id="cfg-max-supplementary" type="number" min="1024" step="1024" placeholder="26214400">
             </label>
           </div>
           <div class="mgmt-form-actions">

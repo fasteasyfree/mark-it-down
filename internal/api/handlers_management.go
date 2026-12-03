@@ -36,6 +36,7 @@ type MgmtDeps struct {
 	TemplatesDir         *AtomicString
 	DefaultTemplate      *AtomicString
 	MaxVersionsPerDocument *atomic.Int32
+	MaxSupplementaryBytes *atomic.Int64
 }
 
 // jobIntervalKeys are the jobIntervalsSeconds keys that are editable live.
@@ -60,6 +61,7 @@ var editableConfigKeys = []string{
 	"templateDirectory",
 	"defaultTemplate",
 	"rayomdPath",
+	"maxSupplementaryBytes",
 }
 
 func (h *Handlers) mgmtRequired(w http.ResponseWriter, r *http.Request) bool {
@@ -279,6 +281,9 @@ func (h *Handlers) applyConfigChanges(cfg *config.Config) {
 	if h.Deps.Mgmt.MaxVersionsPerDocument != nil {
 		h.Deps.Mgmt.MaxVersionsPerDocument.Store(int32(cfg.MaxVersionsPerDocument))
 	}
+	if h.Deps.Mgmt.MaxSupplementaryBytes != nil {
+		h.Deps.Mgmt.MaxSupplementaryBytes.Store(cfg.MaxSupplementaryBytes)
+	}
 	if h.Deps.Mgmt.Tags != nil {
 		_ = h.Deps.Mgmt.Tags.SetMandatory(cfg.MandatoryTags)
 		if h.Deps.Mgmt.SystemTagsFile != "" {
@@ -335,6 +340,7 @@ func editableConfigSnapshot(cfg *config.Config) map[string]any {
 		"templateDirectory":      cfg.TemplateDirectory,
 		"defaultTemplate":        cfg.DefaultTemplate,
 		"rayomdPath":             cfg.RayomdPath,
+		"maxSupplementaryBytes":  cfg.MaxSupplementaryBytes,
 	}
 }
 

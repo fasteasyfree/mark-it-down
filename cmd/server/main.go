@@ -4,6 +4,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/mark-it-down/mark-it-down/internal/cache"
 	"github.com/mark-it-down/mark-it-down/internal/config"
 	"github.com/mark-it-down/mark-it-down/internal/jobs"
+	"github.com/mark-it-down/mark-it-down/internal/images"
 	"github.com/mark-it-down/mark-it-down/internal/library"
 	"github.com/mark-it-down/mark-it-down/internal/locks"
 	"github.com/mark-it-down/mark-it-down/internal/logging"
@@ -26,7 +28,21 @@ import (
 
 func main() {
 	configPath := flag.String("config", "conf/config.json", "path to config.json")
+	developerMode := flag.Bool("developer-mode", false, "enable developer mode (prints a developer-mode banner at startup)")
+	dashD := flag.Bool("d", false, "enable developer mode (alias for --developer-mode)")
+	help := flag.Bool("h", false, "show available options")
+	question := flag.Bool("?", false, "show available options")
+	flag.Usage = func() {
+		fmt.Fprintf(os.Stderr, "Usage: %s [options]\n\nAvailable options:\n", filepath.Base(os.Args[0]))
+		flag.PrintDefaults()
+	}
 	flag.Parse()
+
+	if *help || *question {
+		flag.Usage()
+		os.Exit(0)
+	}
+	developerModeEnabled := *developerMode || *dashD
 
 	// When the default config path does not exist relative to the working
 	// directory (e.g. the executable was launched from elsewhere), fall back
@@ -52,6 +68,12 @@ func main() {
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		log.Fatalf("config error: %v", err)
+	}
+
+	// Developer mode: indicate the run at the console (and the system log
+	// below) so the audience of the running process is unambiguous.
+	if developerModeEnabled {
+		log.Printf("developer mode: enabled (--developer-mode)")
 	}
 
 	// Dev mode safety check (spec §9)
@@ -84,6 +106,8 @@ func main() {
 
 	maxVersions := new(atomic.Int32)
 	maxVersions.Store(int32(cfg.MaxVersionsPerDocument))
+	maxSupplementary := new(atomic.Int64)
+	maxSupplementary.Store(cfg.MaxSupplementaryBytes)
 
 	// System tags + mandatory tags registry (loaded from the tags file at
 	// startup; refreshed live via the management page).
@@ -145,7 +169,7 @@ func main() {
 	runner.Add(&jobs.TempSweeper{Library: lib, Live: live})
 	runner.Add(&jobs.Reconciler{Library: lib, Live: live, OnChange: func(id string) {}})
 	if cfg.JobIntervals.ImageCleanup > 0 {
-		runner.Add(&jobs.ImageCleanup{Library: lib, Live: live})
+		runner.Add(&jobs.ImageCleanup{Library: lib, Live: live, Cleanup: images.Cleanup})
 	}
 	if cfg.JobIntervals.CacheRebuilder > 0 {
 		runner.Add(&jobs.CacheRebuilder{Live: live})
@@ -181,6 +205,7 @@ func main() {
 		DefaultTemplate: defaultTemplate,
 		Tags:            tagRegistry,
 		MaxVersionsPerDocument: maxVersions,
+		MaxSupplementaryBytes: maxSupplementary,
 		Mgmt: &api.MgmtDeps{
 			Runner:     runner,
 			Live:       live,
@@ -194,6 +219,7 @@ func main() {
 			TemplatesDir: templatesDir,
 			DefaultTemplate: defaultTemplate,
 			MaxVersionsPerDocument: maxVersions,
+			MaxSupplementaryBytes: maxSupplementary,
 		},
 	}
 	handlers := api.NewHandlers(deps)
@@ -227,6 +253,12 @@ func main() {
 				clearPersistedLock(id)
 			}
 		}
+	}
+
+	// Record every job run (scheduled or manual) in the system log.
+	runner.SetLogger(systemLog)
+	if developerModeEnabled {
+		systemLog.Info("developer mode enabled (--developer-mode)")
 	}
 
 	runner.Start()
