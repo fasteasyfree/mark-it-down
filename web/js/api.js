@@ -216,4 +216,7 @@ Api.management = {
   saveTemplate(name, content) {
     return Api.request(`/api/management/templates/${encodeURIComponent(name)}`, { method: 'PUT', json: true, body: JSON.stringify({ content }) });
   },
+  createTemplate(content) {
+    return Api.request('/api/management/templates', { method: 'POST', json: true, body: JSON.stringify({ content }) });
+  },
 };

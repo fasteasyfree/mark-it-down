@@ -25,7 +25,7 @@
       <select id="user-switcher" class="user-switcher" aria-label="Switch dev user"></select>
       <span id="user-role-chip" class="chip chip-role" hidden></span>
       <button id="theme-toggle" class="btn btn-ghost theme-toggle" type="button" aria-label="Switch to light mode" title="Switch to light mode"><i class="fa-solid fa-sun" aria-hidden="true"></i></button>
-      <a id="btn-management" class="btn btn-ghost" href="/management.html" aria-label="Management" title="Management"><i class="fa-solid fa-gear" aria-hidden="true"></i> Management</a>
+      <a id="btn-home" class="btn btn-ghost" href="/" aria-label="Home" title="Home"><i class="fa-solid fa-house" aria-hidden="true"></i> Home</a>
     </div>
   </header>
 
@@ -48,7 +48,10 @@
       </section>
 
       <section class="mgmt-section" aria-label="Templates">
-        <h2><i class="fa-solid fa-file-lines" aria-hidden="true"></i> Templates</h2>
+        <div class="mgmt-templates-head">
+          <h2><i class="fa-solid fa-file-lines" aria-hidden="true"></i> Templates</h2>
+          <button id="mgmt-new-template" type="button" class="btn btn-primary btn-sm">+ New Template</button>
+        </div>
         <p class="mgmt-hint">Markdown templates used when creating a new document. Click a template to edit it in place — no images or supplementary files are supported.</p>
         <div id="mgmt-templates" class="mgmt-templates"></div>
         <div id="mgmt-template-editor" class="mgmt-template-editor" hidden>

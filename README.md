@@ -129,12 +129,14 @@ main keys:
   consider every markdown version, current + historical), reconciler,
   cache rebuilder, log purging, document importer, deleted-document purge.
   Every job run is recorded in the `system*.log` file (`scheduled` or
-  `manual`). Admin management page — each job shows its friendly name,
-  purpose (read from `jobDescriptions` in `config.json`, with built-in
-  defaults), status and last-run time, plus a manual invocation button and
-  an inline editable "Edit interval" section (seconds in, human-readable
-  label under the input, saved live through the config endpoint) and a
-  Templates section beside it. The separate Configuration form exposes the
+  `manual`). Admin management page — each job row shows the friendly name,
+  the details line (interval, last run, runs, duration), the status pill and
+  a manual invocation button on one wrapping line, with the description and
+  an editable "Edit interval" section (seconds in, human-readable label under
+  the input, saved live through the config endpoint) below it. The Templates
+  section beside it lists the templates as hover-preview thumbnails (click to
+  edit in place) with a **+ New Template** button that opens the editor to
+  create a new template file. Sections are separated by a horizontal rule. The separate Configuration form exposes the
   live-applicable keys — including
   `maxVersionsPerDocument`, `systemTagsFile`, `mandatoryTags`,
   `templateDirectory`, `defaultTemplate` (as a drop-down of the templates in

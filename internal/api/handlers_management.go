@@ -455,6 +455,34 @@ func (h *Handlers) handleMgmtTemplateSave(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"name": name, "saved": true})
 }
 
+// handleMgmtTemplatesCreate handles POST /api/management/templates — creates
+// a new template file (auto-named when omitted) with the supplied content.
+func (h *Handlers) handleMgmtTemplatesCreate(w http.ResponseWriter, r *http.Request) {
+	if !h.mgmtRequired(w, r) {
+		return
+	}
+	dir, err := h.templatesDir()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	var body struct {
+		Name    string `json:"name"`
+		Content string `json:"content"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	name, err := templates.Create(dir, body.Name, body.Content)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	h.logAction(r, "template created: %s", name)
+	writeJSON(w, http.StatusCreated, map[string]any{"name": name, "label": strings.TrimSuffix(name, filepath.Ext(name)), "created": true})
+}
+
 // handleManagement routes /api/management/*.
 func (h *Handlers) handleManagement(w http.ResponseWriter, r *http.Request, parts []string) {
 	if len(parts) == 2 && parts[1] == "jobs" && r.Method == http.MethodGet {
@@ -465,8 +493,16 @@ func (h *Handlers) handleManagement(w http.ResponseWriter, r *http.Request, part
 		h.handleMgmtJobsRun(w, r, parts)
 		return
 	}
-	if len(parts) == 2 && parts[1] == "templates" && r.Method == http.MethodGet {
-		h.handleMgmtTemplatesList(w, r)
+	if len(parts) == 2 && parts[1] == "templates" {
+		if r.Method == http.MethodGet {
+			h.handleMgmtTemplatesList(w, r)
+			return
+		}
+		if r.Method == http.MethodPost {
+			h.handleMgmtTemplatesCreate(w, r)
+			return
+		}
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	if len(parts) == 3 && parts[1] == "templates" {

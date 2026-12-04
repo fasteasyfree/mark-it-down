@@ -3,6 +3,7 @@ package templates
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -67,5 +68,82 @@ func TestResolveMissing(t *testing.T) {
 	dir := setup(t)
 	if _, err := Resolve(dir, "missing.md"); err == nil {
 		t.Error("expected error for missing template")
+	}
+}
+
+func TestSnippetFor(t *testing.T) {
+	// headings stripped, markdown emphasis/links removed, whitespace collapsed
+	got := snippetFor("# Meeting notes\n\nDraft **notes** template with a [link](https://example.com) inside.\n\nSecond paragraph.")
+	if got == "" {
+		t.Fatal("empty snippet")
+	}
+	if strings.Contains(got, "#") || strings.Contains(got, "**") || strings.Contains(got, "https://") {
+		t.Fatalf("snippet still contains markdown: %q", got)
+	}
+	if !strings.Contains(got, "Meeting notes") {
+		t.Fatalf("snippet missing content: %q", got)
+	}
+	// truncation
+	long := strings.Repeat("word ", 60)
+	if got := snippetFor("intro\n\n" + long); len(got) > 200 {
+		t.Fatalf("snippet too long: %d", len(got))
+	}
+	// empty
+	if got := snippetFor("\n\n  \n"); got != "" {
+		t.Fatalf("empty input: got %q", got)
+	}
+}
+
+func TestListIncludesSnippetAndModTime(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "notes.md"), []byte("# Notes\n\nBody line.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := List(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 1 {
+		t.Fatalf("len = %d", len(out))
+	}
+	if out[0].Snippet == "" {
+		t.Fatal("expected snippet")
+	}
+	if out[0].ModTime == "" {
+		t.Fatal("expected mod time")
+	}
+}
+
+func TestCreateGeneratesNameAndRejectsDuplicates(t *testing.T) {
+	dir := t.TempDir()
+	name, err := Create(dir, "", "# New template\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "untitled-1.md" {
+		t.Fatalf("name = %q", name)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "untitled-1.md")); err != nil {
+		t.Fatal("file not created")
+	}
+	// second create picks the next free name
+	name2, err := Create(dir, "", "# Second\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name2 != "untitled-2.md" {
+		t.Fatalf("name = %q", name2)
+	}
+	// existing name rejected
+	if _, err := Create(dir, "untitled-1.md", "# x\n"); err == nil {
+		t.Fatal("expected error for existing name")
+	}
+	// empty content rejected
+	if _, err := Create(dir, "", "  \n"); err == nil {
+		t.Fatal("expected error for empty content")
+	}
+	// invalid name rejected
+	if _, err := Create(dir, "../evil.md", "# x\n"); err == nil {
+		t.Fatal("expected error for invalid name")
 	}
 }

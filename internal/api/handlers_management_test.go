@@ -426,3 +426,69 @@ func TestMgmtTemplatesRequiresAdminList(t *testing.T) {
 		t.Fatalf("viewer: status = %d, want 403", resp.StatusCode)
 	}
 }
+
+func TestMgmtTemplatesCreate(t *testing.T) {
+	srv, _, _, _, _ := testManagementServer(t)
+
+	// create without an explicit name → auto-named
+	req, _ := http.NewRequest("POST", srv.URL+"/api/management/templates", strings.NewReader(`{"content":"# New one\n\nBody.\n"}`))
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201", resp.StatusCode)
+	}
+	var out struct {
+		Name   string `json:"name"`
+		Created bool  `json:"created"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Name != "untitled-1.md" || !out.Created {
+		t.Fatalf("out = %+v", out)
+	}
+
+	// empty content → 422
+	req, _ = http.NewRequest("POST", srv.URL+"/api/management/templates", strings.NewReader(`{"content":"  "}`))
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("empty: status = %d, want 422", resp.StatusCode)
+	}
+
+	// explicit existing name → 422
+	req, _ = http.NewRequest("POST", srv.URL+"/api/management/templates", strings.NewReader(`{"name":"notes.md","content":"# x\n"}`))
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("existing name: status = %d, want 422", resp.StatusCode)
+	}
+
+	// viewer → 403
+	req, _ = http.NewRequest("POST", srv.URL+"/api/management/templates", strings.NewReader(`{"content":"# x\n"}`))
+	req.Header.Set(auth.DevUserHeader, "viewer.bob")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("viewer: status = %d, want 403", resp.StatusCode)
+	}
+}

@@ -7,15 +7,59 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
 
 // Template describes one available template. Name is the file name
 // (e.g. "notes.md"); Label is the display name (file name without extension).
+// Snippet is a short plain-text excerpt of the template body; ModTime is the
+// file modification time in "2006-01-02 15:04:05" form (empty when unavailable).
 type Template struct {
-	Name  string `json:"name"`
-	Label string `json:"label"`
+	Name    string `json:"name"`
+	Label   string `json:"label"`
+	Snippet string `json:"snippet"`
+	ModTime string `json:"modTime"`
+}
+
+var (
+	// markdown emphasis/heading/link/code/reference noise to strip for the snippet
+	snippetNoise = regexp.MustCompile(`[#*_` + "`" + `>\-]`)
+	snippetLink  = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	snippetSpace = regexp.MustCompile(`\s+`)
+)
+
+// snippetFor extracts a short plain-text excerpt from the template body.
+// Headings are kept as plain text (without the '#'s), other markdown is
+// stripped, and the result is truncated to ~160 characters.
+func snippetFor(content string) string {
+	// take the first few non-empty lines
+	var lines []string
+	for _, raw := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		lines = append(lines, line)
+		if len(lines) >= 3 {
+			break
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	joined := strings.Join(lines, " ")
+	// keep the link text, drop the URL
+	joined = snippetLink.ReplaceAllString(joined, "$1")
+	text := snippetNoise.ReplaceAllString(joined, " ")
+	text = snippetSpace.ReplaceAllString(text, " ")
+	text = strings.TrimSpace(text)
+	const max = 160
+	if len(text) > max {
+		text = strings.TrimSpace(text[:max]) + "…"
+	}
+	return text
 }
 
 // List returns the available templates in dir, sorted by name. A missing
@@ -36,7 +80,15 @@ func List(dir string) ([]Template, error) {
 		if !strings.HasSuffix(strings.ToLower(e.Name()), ".md") {
 			continue
 		}
-		out = append(out, Template{Name: e.Name(), Label: strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))})
+		t := Template{Name: e.Name(), Label: strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))}
+		path := filepath.Join(dir, e.Name())
+		if data, err := os.ReadFile(path); err == nil {
+			t.Snippet = snippetFor(string(data))
+		}
+		if st, err := e.Info(); err == nil {
+			t.ModTime = st.ModTime().Format("2006-01-02 15:04:05")
+		}
+		out = append(out, t)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
@@ -87,6 +139,37 @@ func Load(dir, name string) (string, error) {
 		return "", fmt.Errorf("read template %q: %w", name, err)
 	}
 	return string(data), nil
+}
+
+// Create writes a new template file with the given content. If name is empty,
+// the next available "untitled-N.md" file name is chosen. An existing file is
+// never overwritten.
+func Create(dir, name, content string) (string, error) {
+	if strings.TrimSpace(content) == "" {
+		return "", fmt.Errorf("template content must not be empty")
+	}
+	if name == "" {
+		for i := 1; ; i++ {
+			candidate := fmt.Sprintf("untitled-%d.md", i)
+			if _, err := os.Stat(filepath.Join(dir, candidate)); os.IsNotExist(err) {
+				name = candidate
+				break
+			}
+		}
+	}
+	if !validName(name) {
+		return "", fmt.Errorf("invalid template name %q", name)
+	}
+	path := filepath.Join(dir, name)
+	if _, err := os.Stat(path); err == nil {
+		return "", fmt.Errorf("template %q already exists", name)
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("template %q: %w", name, err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		return "", fmt.Errorf("write template %q: %w", name, err)
+	}
+	return name, nil
 }
 
 // Save overwrites the named template file with the given content. The file

@@ -11,6 +11,7 @@
     denied: $('#mgmt-denied'),
     content: $('#mgmt-content'),
     jobs: $('#mgmt-jobs'),
+    newTemplate: $('#mgmt-new-template'),
     templates: $('#mgmt-templates'),
     templateEditor: $('#mgmt-template-editor'),
     templateTitle: $('#mgmt-template-title'),
@@ -149,44 +150,41 @@
     for (const j of statuses) {
       const row = el('div', 'mgmt-job');
 
-      // Head: the job's friendly name.
-      const head = el('div', 'mgmt-job-head');
-      head.appendChild(el('strong', 'mgmt-job-name', JOB_LABELS[j.name] || j.name));
-      row.appendChild(head);
+      // Line: title + details + status pill + Run now, wrapping when narrow.
+      const line = el('div', 'mgmt-job-line');
+      line.appendChild(el('strong', 'mgmt-job-name', JOB_LABELS[j.name] || j.name));
 
-      // Body: status + visible Interval / Last run / Runs labels.
-      const body = el('div', 'mgmt-job-body');
-      const meta = el('div', 'mgmt-job-meta');
+      const details_ = el('span', 'mgmt-job-details');
       const metaItems = [
         ['Interval:', fmtInterval(j.intervalSeconds)],
         ['Last run:', relTime(j.lastRunAt)],
         ['Runs:', String(j.runCount || 0)],
       ];
-      for (const [label, value] of metaItems) {
+      for (let i = 0; i < metaItems.length; i++) {
+        if (i) details_.appendChild(document.createTextNode(' · '));
         const item = el('span', 'mgmt-job-meta-item');
-        item.appendChild(el('strong', 'mgmt-job-meta-label', label));
-        item.appendChild(document.createTextNode(' ' + value));
-        meta.appendChild(item);
+        item.appendChild(el('strong', 'mgmt-job-meta-label', metaItems[i][0]));
+        item.appendChild(document.createTextNode(' ' + metaItems[i][1]));
+        details_.appendChild(item);
       }
-      body.appendChild(meta);
+      details_.appendChild(document.createTextNode(` · ${j.lastDurationMs || 0} ms`));
+      line.appendChild(details_);
 
-      const foot = el('div', 'mgmt-job-foot');
-      foot.appendChild(statusBadge(j.lastStatus));
+      line.appendChild(statusBadge(j.lastStatus));
+
       if (j.lastError) {
-        foot.appendChild(el('span', 'mgmt-job-error', j.lastError));
+        line.appendChild(el('span', 'mgmt-job-error', j.lastError));
       }
-      foot.appendChild(el('span', 'mgmt-job-duration', `${j.lastDurationMs || 0} ms`));
-      body.appendChild(foot);
 
-      row.appendChild(body);
-
-      // Run now — always visible.
+      // Run now — always visible, pushed to the right of the line.
       const actions = el('div', 'mgmt-job-actions');
       const btn = el('button', 'btn btn-sm btn-outline', '▶ Run now');
       btn.type = 'button';
       btn.addEventListener('click', () => runJob(j.name, btn));
       actions.appendChild(btn);
-      row.appendChild(actions);
+      line.appendChild(actions);
+
+      row.appendChild(line);
 
       // Expandable: description + interval editor.
       const details = document.createElement('details');
@@ -255,12 +253,14 @@
 
   // --- templates ---
   let currentTemplate = null;  // name of the template currently being edited
+  let editingNew = false;      // true when the editor is being used to create a new template
 
   function closeTemplateEditor() {
-    if (currentTemplate) {
-      try { if (typeof Editor !== 'undefined') Editor.destroy(); } catch (_) {}
-    }
+    try { if (typeof Editor !== 'undefined') Editor.destroy(); } catch (_) {}
     currentTemplate = null;
+    editingNew = false;
+    if (els.templateSave) { els.templateSave.textContent = 'Save'; els.templateSave.disabled = false; }
+    if (els.newTemplate) els.newTemplate.disabled = false;
     if (els.templateEditor) els.templateEditor.hidden = true;
     if (els.templates) els.templates.hidden = false;
   }
@@ -288,6 +288,22 @@
 
       card.appendChild(thumb);
       card.appendChild(meta);
+
+      // hover preview — same visual pattern as the homepage cards
+      const preview = el('span', 'recent-preview');
+      preview.setAttribute('aria-hidden', 'true');
+      preview.appendChild(el('span', 'recent-preview-thumb', (t.label || t.name || '?').trim()[0].toUpperCase()));
+      const previewBody = el('span', 'recent-preview-body');
+      previewBody.appendChild(el('span', 'recent-preview-title', t.label || t.name));
+      if (t.snippet) {
+        previewBody.appendChild(el('span', 'recent-preview-snippet', t.snippet));
+      }
+      if (t.modTime) {
+        previewBody.appendChild(el('span', 'recent-preview-when', `Modified ${t.modTime}`));
+      }
+      preview.appendChild(previewBody);
+      card.appendChild(preview);
+
       card.addEventListener('click', () => openTemplateEditor(t.name, t.label));
       list.appendChild(card);
     }
@@ -307,6 +323,8 @@
       const res = await Api.management.getTemplate(name);
       if (!res) throw new Error('template not found');
       currentTemplate = name;
+      editingNew = false;
+      if (els.newTemplate) els.newTemplate.disabled = true;
       els.templates.hidden = true;
       els.templateEditor.hidden = false;
       els.templateTitle.textContent = res.label || res.name || name;
@@ -324,27 +342,57 @@
     } catch (err) {
       showError('Failed to open template: ' + err.message);
       currentTemplate = null;
+      editingNew = false;
+      if (els.newTemplate) els.newTemplate.disabled = false;
       els.templates.hidden = false;
       els.templateEditor.hidden = true;
     }
   }
 
   async function saveTemplate() {
-    if (!currentTemplate) return;
     const btn = els.templateSave;
     btn.disabled = true;
-    btn.textContent = 'Saving…';
     try {
       const content = Editor.getValue();
-      const res = await Api.management.saveTemplate(currentTemplate, content);
-      showBanner(`Template “${currentTemplate}” saved.`);
-      closeTemplateEditor();
-      await loadTemplates();
+      if (editingNew) {
+        const res = await Api.management.createTemplate(content);
+        showBanner(`Template “${res.name}” created.`);
+        closeTemplateEditor();
+        await loadTemplates();
+      } else {
+        await Api.management.saveTemplate(currentTemplate, content);
+        showBanner(`Template “${currentTemplate}” saved.`);
+        closeTemplateEditor();
+        await loadTemplates();
+      }
     } catch (err) {
       showError('Failed to save template: ' + err.message);
       btn.disabled = false;
-      btn.textContent = 'Save';
+      btn.textContent = editingNew ? 'Create' : 'Save';
     }
+  }
+
+  function openNewTemplateEditor() {
+    currentTemplate = null;
+    editingNew = true;
+    if (els.newTemplate) els.newTemplate.disabled = true;
+    els.templates.hidden = true;
+    els.templateEditor.hidden = false;
+    els.templateTitle.textContent = 'New template';
+    Editor.init({
+      container: els.templateContainer,
+      docId: null,
+      allowImages: false,
+      onError: (msg) => showBanner(msg, 'warn'),
+    });
+    Editor.setReadOnly(false);
+    Editor.setValue('');
+    els.templateSave.disabled = false;
+    els.templateSave.textContent = 'Create';
+  }
+
+  if (els.newTemplate) {
+    els.newTemplate.addEventListener('click', openNewTemplateEditor);
   }
 
   if (els.templateSave) {

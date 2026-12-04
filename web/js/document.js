@@ -56,6 +56,7 @@
     historyList: $('#history-list'),
     btnDelete: $('#btn-delete'),
     btnDeleteConfirm: $('#btn-delete-confirm'),
+    sideDeleteCard: $('#side-delete-card'),
     checkoutSection: $('#checkout-section'),
     restoreSection: $('#restore-section'),
     btnRestore: $('#btn-restore'),
@@ -202,6 +203,7 @@
     if (els.downloadSection) els.downloadSection.hidden = false;
     if (els.historySection) els.historySection.hidden = false;
     if (els.deleteNote) els.deleteNote.hidden = true;
+    if (els.sideDeleteCard) els.sideDeleteCard.hidden = !state.isEditing;
     if (els.btnDelete) {
       els.btnDelete.textContent = 'Delete document';
       els.btnDelete.disabled = !state.isEditing;
@@ -229,6 +231,7 @@
     els.downloadSection.hidden = true;
     els.historySection.hidden = true;
     // Delete section: permanent delete (admin-only) with a 3s cooldown.
+    if (els.sideDeleteCard) els.sideDeleteCard.hidden = false;
     els.btnDelete.textContent = 'Permanently delete';
     els.btnDelete.disabled = false;
     els.btnDelete.hidden = false;
@@ -753,7 +756,8 @@
       setEditingClass();
       return;
     }
-    // Delete is destructive — only enabled while we hold the checkout.
+    // Delete is destructive — only shown while we hold the checkout.
+    if (els.sideDeleteCard) els.sideDeleteCard.hidden = !state.isEditing;
     els.btnDelete.disabled = !state.isEditing;
     // Supplementary file uploads require the checkout — the button is only
     // shown while checked out (drag-and-drop is likewise blocked).
