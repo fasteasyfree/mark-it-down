@@ -40,7 +40,7 @@ type MgmtDeps struct {
 }
 
 // jobIntervalKeys are the jobIntervalsSeconds keys that are editable live.
-var jobIntervalKeys = []string{"scanner", "lockReaper", "tempSweeper", "imageCleanup", "reconciler", "cacheRebuilder", "logPurging"}
+var jobIntervalKeys = []string{"scanner", "lockReaper", "tempSweeper", "linkCleanup", "reconciler", "cacheRebuilder", "logPurging", "deletedPurge"}
 
 // editableConfigKeys is the set of top-level properties the management page
 // may edit. Properties whose changes require a restart (listenAddr,
@@ -62,6 +62,7 @@ var editableConfigKeys = []string{
 	"defaultTemplate",
 	"rayomdPath",
 	"maxSupplementaryBytes",
+	"deletedDocumentsRetentionDays",
 }
 
 func (h *Handlers) mgmtRequired(w http.ResponseWriter, r *http.Request) bool {
@@ -241,13 +242,15 @@ func (h *Handlers) applyConfigChanges(cfg *config.Config) {
 		"scanner":      cfg.JobIntervals.Scanner,
 		"lockReaper":   cfg.JobIntervals.LockReaper,
 		"tempSweeper":  cfg.JobIntervals.TempSweeper,
-		"imageCleanup": cfg.JobIntervals.ImageCleanup,
+		"linkCleanup": cfg.JobIntervals.LinkCleanup,
 		"reconciler":   cfg.JobIntervals.Reconciler,
 		"cacheRebuilder": cfg.JobIntervals.CacheRebuilder,
 		"logPurging":   cfg.JobIntervals.LogPurging,
+		"deletedPurge": cfg.JobIntervals.DeletedPurge,
 	} {
 		live.SetInterval(name, time.Duration(secs)*time.Second)
 	}
+	live.SetDeletedRetentionDays(cfg.DeletedDocumentsRetentionDays)
 	// import scan interval (used by the import job)
 	live.SetInterval("importer", time.Duration(cfg.ImportScanIntervalSeconds)*time.Second)
 	live.SetTempMaxAge(time.Duration(cfg.TempFileMaxAgeSeconds) * time.Second)
@@ -322,10 +325,11 @@ func editableConfigSnapshot(cfg *config.Config) map[string]any {
 			"scanner":        cfg.JobIntervals.Scanner,
 			"lockReaper":     cfg.JobIntervals.LockReaper,
 			"tempSweeper":    cfg.JobIntervals.TempSweeper,
-			"imageCleanup":   cfg.JobIntervals.ImageCleanup,
+			"linkCleanup":   cfg.JobIntervals.LinkCleanup,
 			"reconciler":     cfg.JobIntervals.Reconciler,
 			"cacheRebuilder": cfg.JobIntervals.CacheRebuilder,
 			"logPurging":     cfg.JobIntervals.LogPurging,
+		"deletedPurge":   cfg.JobIntervals.DeletedPurge,
 		},
 		"lockTTLSeconds":          cfg.LockTTLSeconds,
 		"lockConfirmTimeoutSeconds": cfg.LockConfirmTimeoutSeconds,
@@ -341,6 +345,8 @@ func editableConfigSnapshot(cfg *config.Config) map[string]any {
 		"defaultTemplate":        cfg.DefaultTemplate,
 		"rayomdPath":             cfg.RayomdPath,
 		"maxSupplementaryBytes":  cfg.MaxSupplementaryBytes,
+		"deletedDocumentsRetentionDays": cfg.DeletedDocumentsRetentionDays,
+		"jobDescriptions":      cfg.JobDescriptions,
 	}
 }
 

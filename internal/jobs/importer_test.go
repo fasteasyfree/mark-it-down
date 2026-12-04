@@ -18,7 +18,7 @@ func TestImporterImportsCSV(t *testing.T) {
 	os.MkdirAll(importDir, 0o755)
 	os.WriteFile(filepath.Join(importDir, "report.csv"), []byte("Name,Role\nAlice,Engineer\n"), 0o644)
 
-	live := NewLive(map[string]time.Duration{"importer": time.Hour}, time.Hour, 14, importDir)
+	live := NewLive(map[string]time.Duration{"importer": time.Hour}, time.Hour, 14, 30, importDir)
 	log := logging.New(t.TempDir(), "system", logging.LevelInfo)
 	j := &Importer{Library: lib, Live: live, Logger: log, TagsPolicy: "open"}
 
@@ -52,7 +52,7 @@ func TestImporterSkipsUnsupported(t *testing.T) {
 	os.WriteFile(filepath.Join(importDir, "notes.txt"), []byte("hello"), 0o644)
 	os.WriteFile(filepath.Join(importDir, "~$lock.csv"), []byte("x"), 0o644)
 
-	live := NewLive(map[string]time.Duration{"importer": time.Hour}, time.Hour, 14, importDir)
+	live := NewLive(map[string]time.Duration{"importer": time.Hour}, time.Hour, 14, 30, importDir)
 	j := &Importer{Library: lib, Live: live, Logger: logging.New(t.TempDir(), "system", logging.LevelInfo), TagsPolicy: "open"}
 
 	if err := j.Run(); err != nil {
@@ -77,7 +77,7 @@ func TestImporterLeavesFailedFilesInPlace(t *testing.T) {
 	// an unreadable type instead: empty file -> empty conversion -> stays.
 	os.WriteFile(filepath.Join(importDir, "bad.csv"), []byte(""), 0o644)
 
-	live := NewLive(map[string]time.Duration{"importer": time.Hour}, time.Hour, 14, importDir)
+	live := NewLive(map[string]time.Duration{"importer": time.Hour}, time.Hour, 14, 30, importDir)
 	j := &Importer{Library: lib, Live: live, Logger: logging.New(t.TempDir(), "system", logging.LevelInfo), TagsPolicy: "open"}
 
 	if err := j.Run(); err != nil {
@@ -99,7 +99,7 @@ func TestImporterSkipsExistingDocument(t *testing.T) {
 	os.MkdirAll(importDir, 0o755)
 	os.WriteFile(filepath.Join(importDir, "report.csv"), []byte("Name\nAlice\n"), 0o644)
 
-	live := NewLive(map[string]time.Duration{"importer": time.Hour}, time.Hour, 14, importDir)
+	live := NewLive(map[string]time.Duration{"importer": time.Hour}, time.Hour, 14, 30, importDir)
 	j := &Importer{Library: lib, Live: live, Logger: logging.New(t.TempDir(), "system", logging.LevelInfo), TagsPolicy: "open"}
 
 	if err := j.Run(); err != nil {
@@ -125,7 +125,7 @@ func TestImporterUniqueCompletedNames(t *testing.T) {
 	os.WriteFile(filepath.Join(importDir, "completed", "report.csv"), []byte("old\n"), 0o644)
 	os.WriteFile(filepath.Join(importDir, "report.csv"), []byte("Name\nAlice\n"), 0o644)
 
-	live := NewLive(map[string]time.Duration{"importer": time.Hour}, time.Hour, 14, importDir)
+	live := NewLive(map[string]time.Duration{"importer": time.Hour}, time.Hour, 14, 30, importDir)
 	j := &Importer{Library: lib, Live: live, Logger: logging.New(t.TempDir(), "system", logging.LevelInfo), TagsPolicy: "open"}
 
 	if err := j.Run(); err != nil {
@@ -144,7 +144,7 @@ func TestImporterMissingFolder(t *testing.T) {
 	root := t.TempDir()
 	os.MkdirAll(filepath.Join(root, "library"), 0o755)
 	lib, _ := library.New(filepath.Join(root, "library"))
-	live := NewLive(map[string]time.Duration{"importer": time.Hour}, time.Hour, 14, filepath.Join(root, "missing-folder"))
+	live := NewLive(map[string]time.Duration{"importer": time.Hour}, time.Hour, 14, 30, filepath.Join(root, "missing-folder"))
 	j := &Importer{Library: lib, Live: live, Logger: logging.New(t.TempDir(), "system", logging.LevelInfo), TagsPolicy: "open"}
 	if err := j.Run(); err != nil {
 		t.Fatalf("missing folder should be a no-op, got: %v", err)

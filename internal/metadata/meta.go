@@ -26,6 +26,9 @@ type Meta struct {
 	LockedBy   string    `json:"lockedBy,omitempty"`
 	LockedAt   *time.Time `json:"lockedAt,omitempty"`
 	LockExpiresAt *time.Time `json:"lockExpiresAt,omitempty"`
+	// DeletedAt marks the document as trashed (set when moved to __DELETED__,
+	// cleared on restore). The retention-based purge job keys off this.
+	DeletedAt  *time.Time `json:"deletedAt,omitempty"`
 }
 
 // UnmarshalJSON tolerates empty strings ("" or null) for the lock timestamps

@@ -12,7 +12,6 @@
     content: $('#mgmt-content'),
     jobs: $('#mgmt-jobs'),
     form: $('#mgmt-config-form'),
-    intervalFields: $('#mgmt-interval-fields'),
     apply: $('#mgmt-apply'),
     reload: $('#mgmt-reload'),
     fields: {
@@ -30,6 +29,7 @@
       defaultTemplate: $('#cfg-default-template'),
       rayomdPath: $('#cfg-rayomd-path'),
       maxSupplementary: $('#cfg-max-supplementary'),
+      deletedRetention: $('#cfg-deleted-retention'),
     },
   };
 
@@ -37,17 +37,34 @@
     scanner: 'Scanner',
     lockReaper: 'Lock reaper',
     tempSweeper: 'Temp sweeper',
-    imageCleanup: 'Image cleanup',
+    linkCleanup: 'Link cleanup',
     reconciler: 'Reconciler',
     cacheRebuilder: 'Cache rebuilder',
     logPurging: 'Log purging',
     importer: 'Document importer',
+    deletedPurge: 'Deleted-document purge',
   };
 
-  // jobs editable via the form (the importer job is Stage 3 — shown when present)
-  const EDITABLE_INTERVALS = ['scanner', 'lockReaper', 'tempSweeper', 'imageCleanup', 'reconciler', 'cacheRebuilder', 'logPurging'];
+  // Built-in descriptions — used when config.json has no jobDescriptions entry
+  // for a job (or no jobDescriptions block at all).
+  const DEFAULT_JOB_DESCRIPTIONS = {
+    scanner: 'Walks the library and refreshes document health/shard state.',
+    lockReaper: 'Releases expired checkouts and clears their persisted lock state.',
+    tempSweeper: 'Removes temporary-version files older than the max temp age.',
+    linkCleanup: 'Deletes images and supplementary files no longer referenced by links (any markdown version, current or historical).',
+    reconciler: 'Reconciles on-disk document state with the cache (or the database, if enabled).',
+    cacheRebuilder: 'Rebuilds the cache from the filesystem.',
+    logPurging: 'Deletes log files older than the configured retention window.',
+    importer: 'Imports markdown files from the import folder into the library.',
+    deletedPurge: 'Deletes documents that have been in the trash folder longer than the configured retention window.',
+  };
+
+  // jobs with an inline interval editor in the job list (the importer job's
+  // interval is configured through the Configuration form instead)
+  const EDITABLE_INTERVALS = ['scanner', 'lockReaper', 'tempSweeper', 'linkCleanup', 'reconciler', 'cacheRebuilder', 'logPurging', 'deletedPurge'];
 
   let editing = false;
+  let stateConfig = null;
 
   function showBanner(msg, kind) {
     els.banner.hidden = false;
@@ -74,13 +91,6 @@
       return rem ? `${hours} h ${rem} min` : `${hours} h`;
     }
     return `${mins} min`;
-  }
-
-  function fmtDate(iso) {
-    if (!iso) return '—';
-    const d = new Date(iso);
-    if (isNaN(d)) return iso;
-    return d.toLocaleString();
   }
 
   function relTime(iso) {
@@ -114,6 +124,11 @@
     return chip;
   }
 
+  function jobDescription(j) {
+    const fromConfig = (stateConfig && stateConfig.jobDescriptions && stateConfig.jobDescriptions[j.name]) || '';
+    return fromConfig || DEFAULT_JOB_DESCRIPTIONS[j.name] || '';
+  }
+
   function renderJobs(statuses) {
     els.jobs.innerHTML = '';
     if (!statuses || !statuses.length) {
@@ -124,11 +139,12 @@
       const row = el('div', 'mgmt-job');
 
       const head = el('div', 'mgmt-job-head');
-      const title = el('strong', 'mgmt-job-name', j.name);
-      const label = el('span', 'mgmt-job-label', JOB_LABELS[j.name] || '');
+      const title = el('strong', 'mgmt-job-name', JOB_LABELS[j.name] || j.name);
       head.appendChild(title);
-      if (label.textContent) head.appendChild(label);
       row.appendChild(head);
+
+      const desc = jobDescription(j);
+      if (desc) row.appendChild(el('p', 'mgmt-job-desc', desc));
 
       const body = el('div', 'mgmt-job-body');
       const meta = el('div', 'mgmt-job-meta');
@@ -145,12 +161,64 @@
       foot.appendChild(el('span', 'mgmt-job-duration', `${j.lastDurationMs || 0} ms`));
       body.appendChild(foot);
 
+      row.appendChild(body);
+
+      // Right-hand column: Run now + the inline interval editor (for
+      // jobs whose interval is editable here).
+      const actions = el('div', 'mgmt-job-actions');
       const btn = el('button', 'btn btn-sm btn-outline', '▶ Run now');
       btn.type = 'button';
       btn.addEventListener('click', () => runJob(j.name, btn));
-      row.appendChild(body);
-      row.appendChild(btn);
+      actions.appendChild(btn);
+
+      if (EDITABLE_INTERVALS.includes(j.name)) {
+        const jobForm = el('form', 'mgmt-interval-form');
+        jobForm.noValidate = true;
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.min = '0';
+        input.step = '1';
+        input.value = j.intervalSeconds != null ? String(j.intervalSeconds) : '0';
+        input.setAttribute('aria-label', `${JOB_LABELS[j.name] || j.name} interval (seconds)`);
+        input.placeholder = 'secs';
+        const hint = el('span', 'mgmt-interval-hint', fmtInterval(input.value));
+        input.addEventListener('input', () => { hint.textContent = fmtInterval(input.value); });
+        const inputRow = el('div', 'mgmt-interval-row');
+        inputRow.appendChild(input);
+        const saveBtn = el('button', 'btn btn-sm btn-primary', 'Save');
+        saveBtn.type = 'submit';
+        inputRow.appendChild(saveBtn);
+        jobForm.appendChild(inputRow);
+        jobForm.appendChild(hint);
+        jobForm.addEventListener('submit', (evt) => {
+          evt.preventDefault();
+          saveInterval(j.name, input, saveBtn, hint);
+        });
+        actions.appendChild(jobForm);
+      }
+
+      row.appendChild(actions);
       els.jobs.appendChild(row);
+    }
+  }
+
+  // Save a single job's interval through the config endpoint.
+  async function saveInterval(name, input, btn, hint) {
+    const seconds = parseInt(input.value, 10) || 0;
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    try {
+      const res = await Api.management.postConfig({ jobIntervalsSeconds: { [name]: seconds } });
+      if (hint) hint.textContent = fmtInterval(seconds);
+      const snapshot = res && res.config;
+      if (snapshot) stateConfig = snapshot;
+      showBanner(`“${JOB_LABELS[name] || name}” interval updated to ${fmtInterval(seconds)}.`);
+      // Refresh the list so the new value and status line are reflected.
+      setTimeout(loadJobs, 400);
+    } catch (err) {
+      showError(`Failed to update interval: ${err.message}`);
+      if (hint) hint.textContent = fmtInterval(parseInt(input.value, 10) || 0);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Save'; }
     }
   }
 
@@ -168,26 +236,9 @@
     }
   }
 
-  function renderIntervalInputs(config) {
-    els.intervalFields.innerHTML = '';
-    const vals = (config && config.jobIntervalsSeconds) || {};
-    for (const key of EDITABLE_INTERVALS) {
-      const wrap = el('label', 'mgmt-interval-field');
-      wrap.appendChild(el('span', 'mgmt-interval-label', JOB_LABELS[key] || key));
-      const input = document.createElement('input');
-      input.type = 'number';
-      input.min = '0';
-      input.step = '1';
-      input.dataset.jobInterval = key;
-      input.value = vals[key] != null ? String(vals[key]) : '0';
-      wrap.appendChild(input);
-      els.intervalFields.appendChild(wrap);
-    }
-  }
-
   function fillConfig(config) {
     if (!config) return;
-    renderIntervalInputs(config);
+    stateConfig = config;
     els.fields.lockTTL.value = config.lockTTLSeconds != null ? String(config.lockTTLSeconds) : '';
     els.fields.lockConfirm.value = config.lockConfirmTimeoutSeconds != null ? String(config.lockConfirmTimeoutSeconds) : '';
     els.fields.tempMaxAge.value = config.tempFileMaxAgeSeconds != null ? String(config.tempFileMaxAgeSeconds) : '';
@@ -201,7 +252,9 @@
     els.fields.templateDir.value = config.templateDirectory || '';
     els.fields.rayomdPath.value = config.rayomdPath || '';
     els.fields.maxSupplementary.value = config.maxSupplementaryBytes != null ? String(config.maxSupplementaryBytes) : '';
+    els.fields.deletedRetention.value = config.deletedDocumentsRetentionDays != null ? String(config.deletedDocumentsRetentionDays) : '';
     loadTemplateOptions(config.defaultTemplate || '').catch(() => {});
+    loadJobs(); // refresh the job list so any new descriptions appear (intervals are rendered inline per job)
   }
 
   // Populate the default-template dropdown from the live templates folder.
@@ -252,12 +305,7 @@
   }
 
   function currentFormConfig() {
-    const intervals = {};
-    els.intervalFields.querySelectorAll('input[data-job-interval]').forEach((input) => {
-      intervals[input.dataset.jobInterval] = parseInt(input.value, 10) || 0;
-    });
     return {
-      jobIntervalsSeconds: intervals,
       lockTTLSeconds: parseInt(els.fields.lockTTL.value, 10) || 0,
       lockConfirmTimeoutSeconds: parseInt(els.fields.lockConfirm.value, 10) || 0,
       tempFileMaxAgeSeconds: parseInt(els.fields.tempMaxAge.value, 10) || 0,
@@ -272,6 +320,7 @@
       defaultTemplate: els.fields.defaultTemplate.value.trim(),
       rayomdPath: els.fields.rayomdPath.value.trim(),
       maxSupplementaryBytes: parseInt(els.fields.maxSupplementary.value, 10) || 0,
+      deletedDocumentsRetentionDays: parseInt(els.fields.deletedRetention.value, 10) || 0,
     };
   }
 
@@ -286,6 +335,8 @@
       const res = await Api.management.postConfig(payload);
       fillConfig(res.config);
       showBanner('Configuration applied: file written and live values updated.');
+      // Re-render the job list (descriptions + intervals come from the snapshot).
+      renderJobs((await Api.management.jobs()).jobs || []);
     } catch (err) {
       showError('Configuration not applied: ' + err.message);
     } finally {

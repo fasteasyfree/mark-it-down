@@ -48,10 +48,12 @@ type JobIntervals struct {
 	Scanner         int `json:"scanner"`
 	LockReaper      int `json:"lockReaper"`
 	TempSweeper     int `json:"tempSweeper"`
-	ImageCleanup    int `json:"imageCleanup"`
+	ImageCleanup    int `json:"imageCleanup"` // legacy key — kept for backwards compatibility (renamed to linkCleanup)
+	LinkCleanup     int `json:"linkCleanup"`
 	Reconciler      int `json:"reconciler"`
 	CacheRebuilder  int `json:"cacheRebuilder"`
 	LogPurging      int `json:"logPurging"`
+	DeletedPurge    int `json:"deletedPurge"`
 }
 
 // Config is the validated, application-wide settings (spec §7).
@@ -80,6 +82,9 @@ type Config struct {
 	LogLevel             string                  `json:"logLevel"`
 	LogDirectory         string                  `json:"logDirectory"`
 	LogRetentionDays     int                     `json:"logRetentionDays"`
+	// DeletedDocumentsRetentionDays is how long a trashed document is kept in
+	// __DELETED__ before the purging job removes it for good.
+	DeletedDocumentsRetentionDays int              `json:"deletedDocumentsRetentionDays"`
 	ImportFolder         string                  `json:"importFolder"`
 	ImportScanIntervalSeconds int                `json:"importScanIntervalSeconds"`
 	RayomdPath           string                  `json:"rayomdPath"`
@@ -91,6 +96,11 @@ type Config struct {
 	// MaxSupplementaryBytes caps one supplementary upload (bytes). 0 means
 	// "unset" — defaults to the package default (25 MiB).
 	MaxSupplementaryBytes int64                   `json:"maxSupplementaryBytes"`
+	// JobDescriptions is an optional map of job name -> human-readable
+	// description shown in the management page's Schedules & maintenance
+	// section (stored in config.json; absent descriptions fall back to the
+	// built-in defaults in the management page).
+	JobDescriptions map[string]string             `json:"jobDescriptions"`
 }
 
 // TagsPolicy returns the effective tag policy (spec §2.3).
@@ -115,6 +125,12 @@ func Load(path string) (*Config, error) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return nil, fmt.Errorf("config: parse %s: %w", path, err)
 	}
+	// Backwards compatibility: the "imageCleanup" interval was renamed to
+	// "linkCleanup". A file carrying only the legacy key keeps working.
+	if c.JobIntervals.LinkCleanup == 0 && c.JobIntervals.ImageCleanup > 0 {
+		c.JobIntervals.LinkCleanup = c.JobIntervals.ImageCleanup
+	}
+	c.JobIntervals.ImageCleanup = 0
 	c.RootDir = rootDir(path)
 	c.applyDefaults()
 	if err := c.validate(); err != nil {
@@ -176,6 +192,12 @@ func (c *Config) applyDefaults() {
 	}
 	if c.MaxSupplementaryBytes <= 0 {
 		c.MaxSupplementaryBytes = 25 * 1024 * 1024
+	}
+	if c.DeletedDocumentsRetentionDays <= 0 {
+		c.DeletedDocumentsRetentionDays = 30
+	}
+	if c.JobIntervals.DeletedPurge <= 0 {
+		c.JobIntervals.DeletedPurge = 86400
 	}
 	if c.JobIntervals.LogPurging <= 0 {
 		c.JobIntervals.LogPurging = 86400
@@ -272,10 +294,13 @@ func (c *Config) validate() error {
 	}
 
 	if c.JobIntervals.Scanner < 0 || c.JobIntervals.LockReaper < 0 ||
-		c.JobIntervals.TempSweeper < 0 || c.JobIntervals.ImageCleanup < 0 ||
+		c.JobIntervals.TempSweeper < 0 || c.JobIntervals.LinkCleanup < 0 ||
 		c.JobIntervals.Reconciler < 0 || c.JobIntervals.CacheRebuilder < 0 ||
-		c.JobIntervals.LogPurging < 0 {
+		c.JobIntervals.LogPurging < 0 || c.JobIntervals.DeletedPurge < 0 {
 		return &ValidationError{Field: "jobIntervalsSeconds", Err: fmt.Errorf("values must be >= 0")}
+	}
+	if c.DeletedDocumentsRetentionDays < 1 {
+		return &ValidationError{Field: "deletedDocumentsRetentionDays", Err: fmt.Errorf("must be >= 1")}
 	}
 
 	switch c.LogLevel {

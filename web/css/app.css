@@ -607,12 +607,12 @@ body:not(.is-editing) #editor-root { flex: none; display: block; min-height: 120
   padding-top: 12px;
 }
 
-.side-commit .commit-bar {
-  border-top: none;
-  padding-top: 0;
-}
-.side-commit .commit-bar textarea { width: 100%; }
-.side-commit .commit-bar .btn { width: 100%; justify-content: center; }
+.restore-section { margin-top: 0; }
+.restore-section .btn { width: 100%; justify-content: center; margin-top: 8px; }
+.commit-section { margin-top: 10px; }
+.commit-section .commit-bar { border-top: 1px solid var(--border); padding-top: 10px; }
+.commit-section .commit-bar textarea { width: 100%; }
+.commit-section .commit-bar .btn { width: 100%; justify-content: center; }
 .commit-bar textarea {
   flex: 1 1 auto;
   font: inherit;
@@ -646,7 +646,8 @@ body:not(.is-editing) #editor-root { flex: none; display: block; min-height: 120
   padding: 70px 16px 24px;
 }
 body.sidebar-open .doc-side { transform: translateX(0); }
-.side-card > .side-title:not(:first-child) {
+.side-card > .side-title:not(:first-child),
+.side-card .section-divider > .side-title {
   margin-top: 16px;
   padding-top: 14px;
   border-top: 1px solid var(--border);
@@ -672,7 +673,9 @@ body.sidebar-open .doc-side { transform: translateX(0); }
 .lock-state.locked { color: var(--danger); }
 .lock-actions { display: flex; gap: 8px; margin-top: 8px; }
 .side-card.danger-note { background: var(--warning-bg); border-color: var(--warning-border); }
-.side-danger { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+.side-delete { text-align: center; }
+.side-delete .side-danger { display: flex; flex-direction: column; gap: 8px; align-items: center; text-align: center; }
+.side-delete .side-danger .btn { width: 100%; justify-content: center; }
 
 
 .tag-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 30px; margin-bottom: 8px; }
@@ -764,8 +767,14 @@ body.sidebar-open .sidebar-scrim { display: block; }
 #historical-banner .btn { margin-left: auto; }
 
 /* ---------- dedicated notification slot (layout-stable banner) ---------- */
+/* The slot reserves space while the banner is hidden (so the layout does not
+   jump), but the banner itself is laid out in-flow so a multi-line message
+   never overlaps or squashes the content below it. */
 .notification-slot {
-  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto;
+  align-content: start;
   min-height: 56px;
   max-width: 1100px;
   margin: 12px auto 0;
@@ -773,12 +782,11 @@ body.sidebar-open .sidebar-scrim { display: block; }
   box-sizing: border-box;
 }
 .notification-slot .global-banner {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
+  position: static;
   margin: 0;
-  z-index: 20;
+  max-width: none;
+  line-height: 1.5;
+  word-break: break-word;
 }
 
 /* Download card */
@@ -870,7 +878,7 @@ body.sidebar-open .sidebar-scrim { display: block; }
 .mgmt-job {
   display: grid;
   grid-template-columns: 1fr auto;
-  grid-template-rows: auto auto;
+  grid-template-rows: auto auto auto;
   gap: 10px;
   padding: 14px 16px;
   border: 1px solid var(--border);
@@ -880,13 +888,36 @@ body.sidebar-open .sidebar-scrim { display: block; }
 }
 .mgmt-job-head { grid-column: 1; grid-row: 1; display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .mgmt-job-name { font-size: 13.5px; }
+.mgmt-job-desc {
+  grid-column: 1;
+  grid-row: 2;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
 .mgmt-job-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 700; }
-.mgmt-job-body { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mgmt-job-body { grid-column: 1; grid-row: 3; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .mgmt-job-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11.5px; color: var(--muted); }
 .mgmt-job-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .mgmt-job-error { font-size: 11px; color: var(--chip-danger-text, #c0392b); overflow-wrap: anywhere; }
 .mgmt-job-duration { font-size: 11px; color: var(--muted); }
-.mgmt-job > button { grid-column: 2; grid-row: 1 / span 2; align-self: center; white-space: nowrap; }
+.mgmt-job-actions { grid-column: 2; grid-row: 1 / -1; align-self: center; display: flex; align-items: center; gap: 10px; }
+.mgmt-interval-form { display: flex; flex-direction: column; gap: 4px; }
+.mgmt-interval-row { display: flex; align-items: center; gap: 6px; }
+.mgmt-interval-row input {
+  width: 96px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.mgmt-interval-row input:focus { outline: 2px solid var(--accent-tint); border-color: var(--accent); }
+.mgmt-interval-hint { font-size: 11px; color: var(--muted); text-align: center; letter-spacing: 0.02em; }
 .mgmt-empty { margin: 0; color: var(--muted); font-size: 13px; }
 
 .mgmt-status { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; border: 1px solid transparent; }
@@ -932,16 +963,11 @@ body.sidebar-open .sidebar-scrim { display: block; }
   background: var(--bg);
 }
 .mgmt-form-grid input:focus, .mgmt-form-grid select:focus { outline: 2px solid var(--accent-tint); border-color: var(--accent); }
-.mgmt-interval-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 12px; }
-.mgmt-form-grid label:first-child { grid-column: 1 / -1; }
-.mgmt-interval-field { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-transform: none; letter-spacing: normal; font-size: 12px; font-weight: 600; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; min-width: 0; }
-.mgmt-interval-label { color: var(--muted); font-weight: 600; }
-.mgmt-interval-field input { width: 108px; flex-shrink: 0; }
 .mgmt-form-actions { display: flex; align-items: center; gap: 10px; }
 
 @media (max-width: 700px) {
   .mgmt-job { grid-template-columns: 1fr; }
-  .mgmt-job > button { grid-column: 1; grid-row: auto; justify-self: start; }
+  .mgmt-job-actions { grid-column: 1; grid-row: auto; justify-self: start; }
 }
 
 /* Pending + suggested tags */

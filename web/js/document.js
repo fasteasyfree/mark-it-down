@@ -45,7 +45,6 @@
     mandatoryTags: $('#mandatory-tags'),
     tagSuggest: $('#tag-suggest'),
     tagForm: $('#tag-form'),
-    commitCard: $('#side-commit-card'),
     sidebarToggle: $('#btn-sidebar'),
     sidebarScrim: $('#sidebar-scrim'),
     tagInput: $('#tag-input'),
@@ -57,6 +56,14 @@
     historyList: $('#history-list'),
     btnDelete: $('#btn-delete'),
     btnDeleteConfirm: $('#btn-delete-confirm'),
+    checkoutSection: $('#checkout-section'),
+    restoreSection: $('#restore-section'),
+    btnRestore: $('#btn-restore'),
+    deletedAt: $('#deleted-at'),
+    downloadSection: $('#download-section'),
+    historySection: $('#history-section'),
+    deleteNote: $('#delete-note'),
+    commitPanel: $('#commit-panel'),
     fileInput: $('#file-input'),
     addFileBtn: $('#btn-add-file'),
     supplementaryList: $('#supplementary-list'),
@@ -77,6 +84,8 @@
   const state = {
     currentId: null,
     isEditing: false, // we hold the checkout
+    deleted: false,   // the document lives in __DELETED__ (admin-only)
+    deletedAt: '',
     isLockedByOther: false,
     isNew,
     scratchTimer: null,
@@ -186,6 +195,53 @@
     return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
   }
 
+  // Restore the normal (non-deleted) sidebar chrome after a previous view.
+  function resetNormalUI() {
+    if (els.checkoutSection) els.checkoutSection.hidden = false;
+    if (els.restoreSection) els.restoreSection.hidden = true;
+    if (els.downloadSection) els.downloadSection.hidden = false;
+    if (els.historySection) els.historySection.hidden = false;
+    if (els.deleteNote) els.deleteNote.hidden = true;
+    if (els.btnDelete) {
+      els.btnDelete.textContent = 'Delete document';
+      els.btnDelete.disabled = !state.isEditing;
+      els.btnDelete.hidden = false;
+    }
+    if (els.btnDeleteConfirm) {
+      els.btnDeleteConfirm.textContent = 'Confirm delete';
+      els.btnDeleteConfirm.hidden = true;
+    }
+  }
+
+  // Deleted-document UI: checkout → restore; delete → permanent delete.
+  function renderDeletedDoc() {
+    els.checkoutSection.hidden = true;
+    els.restoreSection.hidden = false;
+    els.deletedAt.textContent = state.deletedAt ? `Deleted ${formatDate(state.deletedAt)}` : '';
+    els.lockState.textContent = 'Deleted';
+    els.lockState.className = 'lock-state locked';
+    els.editActivity.textContent = '';
+    els.lockChip.hidden = false;
+    els.lockChip.textContent = 'Deleted';
+    els.lockChip.className = 'chip chip-locked';
+    els.lockBanner.hidden = false;
+    els.lockBanner.textContent = 'This document is deleted — only admins can restore or permanently delete it.';
+    els.downloadSection.hidden = true;
+    els.historySection.hidden = true;
+    // Delete section: permanent delete (admin-only) with a 3s cooldown.
+    els.btnDelete.textContent = 'Permanently delete';
+    els.btnDelete.disabled = false;
+    els.btnDelete.hidden = false;
+    els.btnDeleteConfirm.textContent = 'Are you sure?';
+    els.btnDeleteConfirm.hidden = true;
+    els.btnDeleteConfirm.disabled = false;
+    els.deleteNote.hidden = false;
+    els.deleteNote.textContent = 'Permanently deletes this document and all its history and files. This cannot be undone.';
+    setScratch('', '');
+    syncSidebarControls();
+    updateCommitButton();
+  }
+
   // ---------- document loading ----------
   async function loadDocument(id) {
     let doc;
@@ -202,6 +258,67 @@
     state.body = doc.body || '';
     state.title = doc.title || '';
     state.tags = Array.isArray(doc.tags) ? [...doc.tags] : [];
+
+    // ---- Deleted document: admin-only read-only view with restore /
+    // permanent-delete actions. No checkout, scratch, commits or editing.
+    if (doc.deleted) {
+      state.deleted = true;
+      state.deletedAt = doc.deletedAt || '';
+      state.createdAt = doc.createdAt || '';
+      state.updatedAt = doc.updatedAt || '';
+      state.by = doc.updatedBy || '';
+      state.supplementary = Array.isArray(doc.supplementary) ? doc.supplementary : [];
+      state.isEditing = false;
+      state.isLockedByOther = false;
+      state.temp = false;
+      state.inScratch = false;
+      state.pendingScratch = null;
+      state.viewingHistorical = null;
+      state.sessionAt = null;
+      state.sessionUpdatedAt = null;
+      state.editingLost = false;
+      state.idleWarned = false;
+      state.lastActivityAt = null;
+      state.lockExpiresAt = '';
+      state.savedBody = state.body;
+      state.dirty = false;
+      document.title = `Mark It Down — ${state.title || state.currentId} (deleted)`;
+      els.creationView.hidden = true;
+      els.viewerView.hidden = false;
+      els.crumbId.textContent = state.currentId;
+      els.titleInput.value = state.title;
+      els.titleInput.readOnly = true;
+      els.metaId.textContent = state.currentId;
+      els.metaCreated.textContent = state.createdAt ? formatDate(state.createdAt) : '—';
+      els.metaUpdated.textContent = state.updatedAt ? formatDate(state.updatedAt) : '—';
+      els.metaBy.textContent = state.by || '—';
+
+      Editor.init({
+        container: els.editorRoot,
+        docId: state.currentId,
+        onChange: onEditorChange,
+        onError: (msg) => showBanner(msg, 'warn'),
+        onImagePromptShow: (file) => {
+          els.imagePrompt.hidden = false;
+          els.imageDesc.value = '';
+          setTimeout(() => els.imageDesc.focus(), 30);
+        },
+        onImagePromptHide: () => { els.imagePrompt.hidden = true; },
+        onImageError: (msg) => showBanner(msg, 'warn'),
+      });
+      Editor.setValue(state.body);
+      Editor.setReadOnly(true);
+
+      renderDeletedDoc();
+      loadExportOptions();
+      renderSupplementary();
+      loadTagSuggestions();
+      renderTags();
+      return;
+    }
+    state.deleted = false;
+    resetNormalUI();
+
     const me = currentUserName();
     const mine = !!doc.lockedBy && !!me && doc.lockedBy.toLowerCase() === me.toLowerCase();
     state.lockedBy = doc.lockedBy || '';
@@ -626,12 +743,21 @@
     renderTags();
     // tags form only while checked out — tags always display
     if (els.tagForm) els.tagForm.hidden = !state.isEditing;
-    // commit + delete live in a card that only appears while checked out
-    if (els.commitCard) els.commitCard.hidden = !state.isEditing;
+    // commit form appears only while checked out
+    if (els.commitPanel) els.commitPanel.hidden = !state.isEditing;
+    if (state.deleted) {
+      // Deleted documents live in the trash: actions are restore /
+      // permanent-delete (handled separately) and the commit/tags/files
+      // controls stay disabled.
+      if (els.addFileBtn) els.addFileBtn.hidden = true;
+      setEditingClass();
+      return;
+    }
     // Delete is destructive — only enabled while we hold the checkout.
     els.btnDelete.disabled = !state.isEditing;
-    // Supplementary file uploads require the checkout.
-    if (els.addFileBtn) els.addFileBtn.disabled = !state.isEditing;
+    // Supplementary file uploads require the checkout — the button is only
+    // shown while checked out (drag-and-drop is likewise blocked).
+    if (els.addFileBtn) els.addFileBtn.hidden = !state.isEditing;
     if (!state.isEditing) {
       // reset any armed confirm state
       els.btnDeleteConfirm.hidden = true;
@@ -1096,11 +1222,71 @@
     }
   }
 
-  // ---------- delete ----------
+  // ---------- delete / restore ----------
+  // Deleted documents (admin view): restore brings the document back into the
+  // library; "Permanently delete" requires a 3-second cooldown and a second
+  // click to confirm.
+  let permanentCooldownTimer = null;
+  let permanentCooldownRemaining = 0;
+
+  function cancelPermanentCooldown() {
+    if (permanentCooldownTimer) {
+      clearInterval(permanentCooldownTimer);
+      permanentCooldownTimer = null;
+    }
+    permanentCooldownRemaining = 0;
+  }
+
+  function startPermanentCooldown() {
+    const btn = els.btnDelete;
+    const confirmBtn = els.btnDeleteConfirm;
+    if (permanentCooldownTimer) return;
+    permanentCooldownRemaining = 3;
+    btn.disabled = true;
+    confirmBtn.hidden = true;
+    btn.textContent = `Wait ${permanentCooldownRemaining}s…`;
+    permanentCooldownTimer = setInterval(() => {
+      permanentCooldownRemaining -= 1;
+      if (permanentCooldownRemaining <= 0) {
+        cancelPermanentCooldown();
+        btn.disabled = false;
+        btn.textContent = 'Are you sure?';
+        return;
+      }
+      btn.textContent = `Wait ${permanentCooldownRemaining}s…`;
+    }, 1000);
+  }
+
+  async function doPermanentDelete() {
+    if (!state.currentId || !state.deleted) return;
+    cancelPermanentCooldown();
+    const btn = els.btnDelete;
+    btn.disabled = true;
+    btn.textContent = 'Deleting…';
+    try {
+      await Api.permanentDeleteDocument(state.currentId);
+      location.href = '/';
+    } catch (err) {
+      showBanner('Permanent deletion failed: ' + err.message);
+      btn.disabled = false;
+      btn.textContent = 'Permanently delete';
+    }
+  }
+
   els.btnDelete.addEventListener('click', () => {
+    if (state.deleted) {
+      const btn = els.btnDelete;
+      if (btn.textContent === 'Are you sure?') {
+        doPermanentDelete();
+        return;
+      }
+      startPermanentCooldown();
+      return;
+    }
     if (!state.isEditing) { showBanner('Acquire a checkout before deleting.', 'warn'); return; }
     els.btnDelete.hidden = true;
     els.btnDeleteConfirm.hidden = false;
+    els.btnDeleteConfirm.textContent = 'Confirm delete';
   });
   els.btnDeleteConfirm.addEventListener('click', async () => {
     if (!state.currentId) return;
@@ -1113,6 +1299,23 @@
       els.btnDelete.hidden = false;
     }
   });
+
+  if (els.btnRestore) {
+    els.btnRestore.addEventListener('click', async () => {
+      if (!state.currentId) return;
+      els.btnRestore.disabled = true;
+      els.btnRestore.textContent = 'Restoring…';
+      try {
+        await Api.restoreDocument(state.currentId);
+        showBanner('Document restored.', 'info');
+        location.href = `/document.html?id=${encodeURIComponent(state.currentId)}`;
+      } catch (err) {
+        showBanner('Restore failed: ' + err.message);
+        els.btnRestore.disabled = false;
+        els.btnRestore.textContent = 'Restore document';
+      }
+    });
+  }
 
   // ---------- download ----------
   async function loadExportOptions() {
@@ -1312,6 +1515,10 @@
       e.preventDefault();
       hide();
       dragCounter = 0;
+      if (!state.isEditing) {
+        showBanner('Acquire a checkout before adding files.', 'warn');
+        return;
+      }
       const files = Array.from(e.dataTransfer.files || []);
       uploadSupplementaryFiles(files);
     });

@@ -29,7 +29,7 @@ the reconciler job. Tags are open-policy by default or pre-approved via config.
 
 - Uploaded via the editor into `images/` with a required description (alt text).
 - Referenced by relative path in the body (`images/<id>.<ext>`).
-- Unreferenced images are pruned by the image-cleanup job (with sidecar).
+- Files no longer referenced by links are pruned by the link-cleanup job (with sidecar).
 
 ## Search
 

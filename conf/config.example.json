@@ -38,10 +38,11 @@
     "scanner": 300,
     "lockReaper": 60,
     "tempSweeper": 600,
-    "imageCleanup": 3600,
     "reconciler": 300,
     "cacheRebuilder": 0,
-    "logPurging": 86400
+    "logPurging": 86400,
+    "deletedPurge": 86400,
+    "linkCleanup": 3600
   },
   "logLevel": "info",
   "logDirectory": "logs",
@@ -54,5 +55,17 @@
   "defaultTemplate": "",
   "systemTagsFile": "tags.txt",
   "mandatoryTags": [],
-  "maxSupplementaryBytes": 26214400
+  "maxSupplementaryBytes": 26214400,
+  "deletedDocumentsRetentionDays": 30,
+  "jobDescriptions": {
+    "scanner": "Walks the library and refreshes document health and shard state.",
+    "lockReaper": "Releases expired checkouts and clears their persisted lock state.",
+    "tempSweeper": "Removes temporary-version files older than the max temp age.",
+    "reconciler": "Reconciles on-disk document state with the cache (or the database, if enabled).",
+    "cacheRebuilder": "Rebuilds the cache from the filesystem.",
+    "logPurging": "Deletes log files older than the configured retention window.",
+    "deletedPurge": "Deletes documents that have been in the trash folder longer than the configured retention window.",
+    "importer": "Imports markdown files from the import folder into the library.",
+    "linkCleanup": "Deletes images and supplementary files no longer referenced by links (any markdown version, current or historical)."
+  }
 }

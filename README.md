@@ -53,8 +53,8 @@ main keys:
   (relative paths resolve against the application root).
 - `authMode` (`dev` | `iis`) — dev mode injects claims from `devTestAccounts`;
   IIS mode maps roles from `expectedGroups`.
-- `jobIntervalsSeconds` — scanner/lock-reaper/temp-sweeper/image-cleanup/
-  reconciler/cache-rebuilder/log-purging cadences (0 disables).
+- `jobIntervalsSeconds` — scanner/lock-reaper/temp-sweeper/link-cleanup/
+  reconciler/cache-rebuilder/log-purging/deleted-purge/importer cadences (0 disables).
 - `templateDirectory` / `defaultTemplate` — where markdown templates are
   stored (default `templates`) and which template is preselected when
   creating a new document (default: Blank).
@@ -68,6 +68,11 @@ main keys:
   `systemTagsFile` (default `tags.txt`), `mandatoryTags` (default `[]`).
   `maxSupplementaryBytes` — cap on one supplementary-file upload in bytes
   (default 25 MiB; 1024–100 MiB).
+- `deletedDocumentsRetentionDays` — how long a trashed document is kept in
+  `__DELETED__` before the purge job removes it for good (default 30).
+- `jobDescriptions` — optional map of job name → human-readable description
+  shown in the management page's Schedules & maintenance section (falls back
+  to built-in descriptions when a job is missing).
 
 ## Features
 
@@ -77,10 +82,21 @@ main keys:
 - **Editing** — TOAST UI Editor (vendored), temporary-version auto-save with a 1.5s debounce,
   checkout-gated commits with a required comment, tags, history restore,
   delete. Checkouts are required before editing; everything else is read-only.
+- **Deleted documents** — deleting a document (checkout-gated) moves it into
+  the `__DELETED__` folder under the library root — never a permanent
+  removal. Non-admins cannot see or open trashed documents (direct URL
+  access returns 404). Admins get a `Show deleted` toggle in the document
+  list: the list, search/tag filters and tag cloud then cover the trash
+  folder only, and "Recently worked on" is unaffected. Opening a deleted
+  document shows a `Restore document` action (re-homes the folder in the
+  library) and a `Permanently delete` action that requires a 3-second
+  cooldown before it can confirm. A scheduled `deletedPurge` job removes
+  trashed documents older than `deletedDocumentsRetentionDays` (deletion
+  time recorded in the document's metadata).
 - **Version history** — timestamped snapshots on commit; browsable/restorable
   (restore creates a new version; history is never overwritten).
 - **Images** — multipart upload via the editor with a required description
-  (alt text), referenced by relative path; pruned by the image-cleanup job.
+  (alt text), referenced by relative path; pruned by the link-cleanup job.
 - **Tags & search** — tag filtering (multi-tag, wildcard), status/author/
   date filters, token-presence text search over title/first paragraph/image
   descriptions; recent-documents widget on the homepage. Tag editing supports
@@ -104,16 +120,21 @@ main keys:
 - **Templates** — markdown templates in `templates/`; creation form has a
   Template dropdown (Blank + each template, configured default).
 - **Scheduled jobs & management** — scanner, lock reaper, temp sweeper,
-  image cleanup (also cleans unreferenced supplementary files; both checks
+  link cleanup (also cleans unreferenced supplementary files; both checks
   consider every markdown version, current + historical), reconciler,
-  cache rebuilder, log purging, document importer. Every job run is recorded
-  in the `system*.log` file (`scheduled` or `manual`). Admin management page
-  with live intervals (human-readable), manual invocation and live config
-  editing (no restart). The form exposes the live-applicable keys — including
+  cache rebuilder, log purging, document importer, deleted-document purge.
+  Every job run is recorded in the `system*.log` file (`scheduled` or
+  `manual`). Admin management page — each job shows its friendly name,
+  purpose (read from `jobDescriptions` in `config.json`, with built-in
+  defaults), status and last-run time, plus a manual invocation button and
+  an inline interval editor per job (seconds in, human-readable label under
+  the input, saved live through the config endpoint). The separate
+  Configuration form exposes the live-applicable keys — including
   `maxVersionsPerDocument`, `systemTagsFile`, `mandatoryTags`,
   `templateDirectory`, `defaultTemplate` (as a drop-down of the templates in
-  the active templates folder), `rayomdPath`, `maxSupplementaryBytes` — while
-  keys that require a restart are deliberately not editable.
+  the active templates folder), `rayomdPath`, `maxSupplementaryBytes` and
+  `deletedDocumentsRetentionDays` — while keys that require a restart are
+  deliberately not editable.
 - **Locking** — multi-user checkout with TTL, confirm-timeout, persisted
   across restart (startup reconciliation), admin force-unlock.
 - **Dev-mode user switcher** — header `<select>` over configured dev accounts

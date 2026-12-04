@@ -37,6 +37,7 @@
 
     <div class="home-toolbar" role="search" aria-label="Find documents">
       <input id="filter-q" type="search" placeholder="Search title, first paragraph, image descriptions…" autocomplete="off" aria-label="Search documents">
+      <button id="btn-show-deleted" type="button" class="btn btn-outline btn-sm" hidden aria-pressed="false">Show deleted</button>
     </div>
 
     <section id="recent-section" class="recent-section" hidden aria-label="Recently worked on">
@@ -53,7 +54,7 @@
     </details>
 
     <div class="home-head">
-      <h2>Documents <span id="doc-count" class="count"></span></h2>
+      <h2><span id="home-head-title">Documents</span> <span id="doc-count" class="count"></span></h2>
       <span id="filter-note" class="filter-note" hidden>Filtered</span>
     </div>
 

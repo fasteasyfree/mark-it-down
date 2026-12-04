@@ -76,7 +76,7 @@ func (j *liveIntervalJob) Run() error {
 }
 
 func TestLiveIntervalChangeTakesEffect(t *testing.T) {
-	live := NewLive(map[string]time.Duration{"x": time.Hour}, time.Hour, 14, "import")
+	live := NewLive(map[string]time.Duration{"x": time.Hour}, time.Hour, 14, 30, "import")
 	j := &liveIntervalJob{name: "x", live: live, runs: make(chan struct{}, 8)}
 	r := NewRunner()
 	r.Add(j)
@@ -98,7 +98,7 @@ func TestLiveIntervalChangeTakesEffect(t *testing.T) {
 }
 
 func TestRunNowManualInvocation(t *testing.T) {
-	j := &liveIntervalJob{name: "x", live: NewLive(map[string]time.Duration{"x": time.Hour}, time.Hour, 14, "import"), runs: make(chan struct{}, 8)}
+	j := &liveIntervalJob{name: "x", live: NewLive(map[string]time.Duration{"x": time.Hour}, time.Hour, 14, 30, "import"), runs: make(chan struct{}, 8)}
 	r := NewRunner()
 	r.Add(j)
 	r.Start()
@@ -134,7 +134,7 @@ func TestRunNowUnknownJob(t *testing.T) {
 }
 
 func TestStatusNeverRun(t *testing.T) {
-	j := &liveIntervalJob{name: "y", live: NewLive(map[string]time.Duration{"y": time.Hour}, time.Hour, 14, "import"), runs: make(chan struct{}, 8)}
+	j := &liveIntervalJob{name: "y", live: NewLive(map[string]time.Duration{"y": time.Hour}, time.Hour, 14, 30, "import"), runs: make(chan struct{}, 8)}
 	r := NewRunner()
 	r.Add(j)
 	st := r.Status()

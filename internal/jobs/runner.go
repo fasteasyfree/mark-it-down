@@ -40,12 +40,14 @@ type Live struct {
 	intervals map[string]time.Duration // job name -> interval
 	tempMaxAge time.Duration
 	logRetentionDays int
+	deletedRetentionDays int
 	importFolder string
 }
 
 // NewLive builds a Live with the given interval map (job name -> interval)
-// and defaults. The map is copied.
-func NewLive(intervals map[string]time.Duration, tempMaxAge time.Duration, logRetentionDays int, importFolder string) *Live {
+// and defaults. The map is copied. The default trash-retention window is
+// 30 days; use SetDeletedRetentionDays to configure it.
+func NewLive(intervals map[string]time.Duration, tempMaxAge time.Duration, logRetentionDays int, deletedRetentionDays int, importFolder string) *Live {
 	cp := make(map[string]time.Duration, len(intervals))
 	for k, v := range intervals {
 		cp[k] = v
@@ -53,7 +55,10 @@ func NewLive(intervals map[string]time.Duration, tempMaxAge time.Duration, logRe
 	if logRetentionDays <= 0 {
 		logRetentionDays = 14
 	}
-	return &Live{intervals: cp, tempMaxAge: tempMaxAge, logRetentionDays: logRetentionDays, importFolder: importFolder}
+	if deletedRetentionDays <= 0 {
+		deletedRetentionDays = 30
+	}
+	return &Live{intervals: cp, tempMaxAge: tempMaxAge, logRetentionDays: logRetentionDays, deletedRetentionDays: deletedRetentionDays, importFolder: importFolder}
 }
 
 // GetInterval returns the configured interval for a job (0 means "disabled").
@@ -115,6 +120,28 @@ func (l *Live) SetLogRetentionDays(days int) {
 		days = 1
 	}
 	l.logRetentionDays = days
+}
+
+// ImportFolder returns the configured import folder (relative to app root).
+// DeletedRetentionDays returns the number of days a trashed document is kept
+// before the purging job removes it for good.
+func (l *Live) DeletedRetentionDays() int {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if l.deletedRetentionDays <= 0 {
+		return 30
+	}
+	return l.deletedRetentionDays
+}
+
+// SetDeletedRetentionDays updates the trash retention window in days.
+func (l *Live) SetDeletedRetentionDays(days int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if days < 1 {
+		days = 1
+	}
+	l.deletedRetentionDays = days
 }
 
 // ImportFolder returns the configured import folder (relative to app root).

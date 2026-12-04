@@ -70,7 +70,7 @@ In-process, interval-driven, never fatal:
 - `reconciler` — detects external metadata changes
 - `lockReaper` — releases expired locks
 - `tempSweeper` — prunes abandoned temp files past threshold
-- `imageCleanup` — deletes unreferenced images + sidecars
+- `linkCleanup` — deletes unreferenced images + sidecars
 - `cacheRebuilder` — full rebuild from filesystem (disabled by default)
 
 ## Front-end changes

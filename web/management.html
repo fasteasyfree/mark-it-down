@@ -42,7 +42,7 @@
     <div id="mgmt-content" hidden>
       <section class="mgmt-section" aria-label="Schedules">
         <h2><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> Schedules &amp; maintenance</h2>
-        <p class="mgmt-hint">Scheduled jobs and the maintenance purge. Last run time, status, and a manual invocation button per job.</p>
+        <p class="mgmt-hint">Scheduled jobs and the maintenance purge. Last run time, status, interval and a manual invocation per job — intervals can be retuned in place without a restart. Descriptions come from <code>jobDescriptions</code> in <code>config.json</code>.</p>
         <div id="mgmt-jobs" class="mgmt-jobs"></div>
       </section>
 
@@ -51,9 +51,6 @@
         <p class="mgmt-hint">Edits are validated, written to <code>config.json</code>, and applied to the running system without a restart. Properties that require a restart are intentionally not editable here.</p>
         <form id="mgmt-config-form" class="mgmt-form" novalidate>
           <div class="mgmt-form-grid">
-            <label>Scheduler intervals (seconds)
-              <div id="mgmt-interval-fields" class="mgmt-interval-grid"></div>
-            </label>
             <label>Lock TTL (seconds)
               <input id="cfg-lock-ttl" type="number" min="1" step="1">
             </label>
@@ -96,13 +93,15 @@
               <select id="cfg-default-template">
                 <option value="">Blank (no default)</option>
               </select>
-              <span class="mgmt-hint">Templates from the active templates folder (shown below the Template directory field).</span>
             </label>
             <label>rayomd executable (relative path)
               <input id="cfg-rayomd-path" type="text" placeholder="utilities/rayomd">
             </label>
             <label>Max supplementary file size (bytes)
               <input id="cfg-max-supplementary" type="number" min="1024" step="1024" placeholder="26214400">
+            </label>
+            <label>Deleted-document retention (days)
+              <input id="cfg-deleted-retention" type="number" min="1" step="1" placeholder="30">
             </label>
           </div>
           <div class="mgmt-form-actions">

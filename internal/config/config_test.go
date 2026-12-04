@@ -36,7 +36,7 @@ func writeValid(t *testing.T) (string, string) {
   "maxVersionsPerDocument": 20,
   "tempFileMaxAgeSeconds": 86400,
   "tags": { "policy": "open" },
-  "jobIntervalsSeconds": { "scanner": 300, "lockReaper": 60, "tempSweeper": 600, "imageCleanup": 3600, "reconciler": 300, "cacheRebuilder": 0 },
+  "jobIntervalsSeconds": { "scanner": 300, "lockReaper": 60, "tempSweeper": 600, "linkCleanup": 3600, "reconciler": 300, "cacheRebuilder": 0 },
   "logLevel": "info"
 }`
 	path := filepath.Join(dir, "config.json")
@@ -308,7 +308,7 @@ func TestRelativePathsResolveAgainstApplicationRoot(t *testing.T) {
   "maxVersionsPerDocument": 20,
   "tempFileMaxAgeSeconds": 86400,
   "tags": { "policy": "open" },
-  "jobIntervalsSeconds": { "scanner": 300, "lockReaper": 60, "tempSweeper": 600, "imageCleanup": 3600, "reconciler": 300, "cacheRebuilder": 0 },
+  "jobIntervalsSeconds": { "scanner": 300, "lockReaper": 60, "tempSweeper": 600, "linkCleanup": 3600, "reconciler": 300, "cacheRebuilder": 0 },
   "logLevel": "info",
   "logRetentionDays": 14,
   "importFolder": "import",
@@ -374,7 +374,7 @@ func TestRootDirFallbackForNonConfLayout(t *testing.T) {
   "maxVersionsPerDocument": 20,
   "tempFileMaxAgeSeconds": 86400,
   "tags": { "policy": "open" },
-  "jobIntervalsSeconds": { "scanner": 300, "lockReaper": 60, "tempSweeper": 600, "imageCleanup": 3600, "reconciler": 300, "cacheRebuilder": 0 },
+  "jobIntervalsSeconds": { "scanner": 300, "lockReaper": 60, "tempSweeper": 600, "linkCleanup": 3600, "reconciler": 300, "cacheRebuilder": 0 },
   "logLevel": "info"
 }`
 	path := filepath.Join(dir, "config.json")
@@ -390,5 +390,64 @@ func TestRootDirFallbackForNonConfLayout(t *testing.T) {
 	}
 	if got := c.Resolve(c.LibraryFolder); got != lib {
 		t.Fatalf("Resolve(libraryFolder) = %s, want %s", got, lib)
+	}
+}
+
+func TestLegacyImageCleanupKeyMigrated(t *testing.T) {
+	// An old config.json carrying the pre-rename "imageCleanup" interval keeps
+	// working after the rename to "linkCleanup".
+	path, _ := writeValid(t)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	ji := raw["jobIntervalsSeconds"].(map[string]any)
+	delete(ji, "linkCleanup")
+	ji["imageCleanup"] = 3600
+	data, _ = json.Marshal(raw)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.JobIntervals.LinkCleanup != 3600 {
+		t.Fatalf("LinkCleanup = %d, want 3600 (migrated from imageCleanup)", cfg.JobIntervals.LinkCleanup)
+	}
+	if cfg.JobIntervals.ImageCleanup != 0 {
+		t.Fatalf("legacy ImageCleanup field should be zeroed, got %d", cfg.JobIntervals.ImageCleanup)
+	}
+}
+
+func TestExplicitLinkCleanupWinsOverLegacy(t *testing.T) {
+	path, _ := writeValid(t)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	ji := raw["jobIntervalsSeconds"].(map[string]any)
+	ji["imageCleanup"] = 9999
+	ji["linkCleanup"] = 120
+	data, _ = json.Marshal(raw)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.JobIntervals.LinkCleanup != 120 {
+		t.Fatalf("LinkCleanup = %d, want 120 (explicit key wins)", cfg.JobIntervals.LinkCleanup)
 	}
 }

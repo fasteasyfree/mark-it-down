@@ -238,6 +238,16 @@ func (h *Handlers) handleDocuments(w http.ResponseWriter, r *http.Request, parts
 		}
 		return
 	}
+	// /api/documents/{id}/restore — admin
+	if len(parts) == 3 && parts[2] == "restore" && r.Method == http.MethodPost {
+		h.restoreDocument(w, r, id)
+		return
+	}
+	// /api/documents/{id}/permanent — admin permanent delete
+	if len(parts) == 3 && parts[2] == "permanent" && r.Method == http.MethodDelete {
+		h.permanentDeleteDocument(w, r, id)
+		return
+	}
 	// /api/documents/{id}/history/...
 	if parts[2] == "history" {
 		if len(parts) == 3 && r.Method == http.MethodGet {
@@ -283,23 +293,35 @@ func (h *Handlers) handleDocuments(w http.ResponseWriter, r *http.Request, parts
 	writeError(w, http.StatusNotFound, "unknown endpoint")
 }
 
-// searchableDocs loads every document into a search.Doc (body, first paragraph,
-// image descriptions) for text/filter search. Best-effort: unreadable docs are
-// skipped rather than aborting the query.
-func (h *Handlers) searchableDocs() []search.Doc {
-	ids, err := h.Library.List()
+// searchableDocs loads every document (live, or trashed when `deleted`) into
+// a search.Doc (body, first paragraph, image descriptions) for text/filter
+// search. Best-effort: unreadable docs are skipped rather than aborting the
+// query.
+func (h *Handlers) searchableDocs(deleted bool) []search.Doc {
+	var ids []string
+	var err error
+	if deleted {
+		ids, err = library.ListDeleted(h.Library.Root)
+	} else {
+		ids, err = h.Library.List()
+	}
 	if err != nil {
 		return nil
 	}
 	docs := make([]search.Doc, 0, len(ids))
 	for _, id := range ids {
-		meta, err := h.metaFor(id)
+		folder, err := h.resolveDocFolder(id, deleted)
 		if err != nil {
 			continue
 		}
-		body, _ := h.Library.Read(id)
+		meta, err := metadata.Load(folder, h.Meta.PreApprovedTags, h.Meta.TagsPolicy)
+		if err != nil {
+			continue
+		}
+		body, _ := os.ReadFile(filepath.Join(folder, "current.md"))
 		descs := []string{}
-		if imgDir, err := h.Library.ImagesDir(id); err == nil {
+		imgDir := filepath.Join(folder, "images")
+		if true {
 			entries, _ := os.ReadDir(imgDir)
 			for _, e := range entries {
 				if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
@@ -323,8 +345,8 @@ func (h *Handlers) searchableDocs() []search.Doc {
 			CreatedAt:  meta.CreatedAt.Format(time.RFC3339),
 			UpdatedAt:  meta.UpdatedAt.Format(time.RFC3339),
 			UpdatedBy:  meta.UpdatedBy,
-			Body:       body,
-			FirstPara:  firstParagraph(body),
+			Body:       string(body),
+			FirstPara:  firstParagraph(string(body)),
 			ImageDescs: descs,
 		})
 	}
@@ -352,8 +374,8 @@ func firstParagraph(body string) string {
 
 // filteredDocuments applies the metadata filters + token text search and
 // returns the documents in API shape. Shared by listDocuments and handleSearch.
-func (h *Handlers) filteredDocuments(q url.Values) []map[string]any {
-	src := h.searchableDocs()
+func (h *Handlers) filteredDocuments(q url.Values, deleted bool) []map[string]any {
+	src := h.searchableDocs(deleted)
 	filters := search.Filters{
 		Tags:   q["tag"],
 		Author: q.Get("author"),
@@ -391,7 +413,14 @@ func (h *Handlers) filteredDocuments(q url.Values) []map[string]any {
 }
 
 func (h *Handlers) listDocuments(w http.ResponseWriter, r *http.Request) {
-	docs := h.filteredDocuments(r.URL.Query())
+	// Deleted documents are admin-only: the query param is rejected for roles
+	// without the admin capability.
+	deleted := r.URL.Query().Get("deleted") == "1" || r.URL.Query().Get("deleted") == "true"
+	if deleted && roleFromRequest(r) != "admin" {
+		writeError(w, http.StatusForbidden, "the deleted-documents view is restricted to admins")
+		return
+	}
+	docs := h.filteredDocuments(r.URL.Query(), deleted)
 	// most recently edited first
 	sort.Slice(docs, func(i, j int) bool {
 		ui, _ := docs[i]["updatedAt"].(string)
@@ -468,21 +497,43 @@ func (h *Handlers) getDocument(w http.ResponseWriter, r *http.Request, id string
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	content, err := h.Library.Read(id)
+	// Deleted documents are admin-only; anyone else gets the same 404 as for a
+	// missing document (no information about the trash state leaks).
+	folder, err := library.ResolveExisting(h.Library.Root, id)
+	deleted := false
+	if err != nil {
+		trashFolder, trashErr := library.ResolveTrashExisting(h.Library.Root, id)
+		if trashErr != nil {
+			writeError(w, http.StatusNotFound, fmt.Sprintf("document %q not found", id))
+			return
+		}
+		folder = trashFolder
+		deleted = true
+		if roleFromRequest(r) != "admin" {
+			writeError(w, http.StatusNotFound, fmt.Sprintf("document %q not found", id))
+			return
+		}
+	}
+	content, err := os.ReadFile(filepath.Join(folder, "current.md"))
 	if err != nil {
 		writeError(w, statusFor(err), err.Error())
 		return
 	}
 	meta, _ := h.metaFor(id)
+	if deleted {
+		meta, _ = metadata.Load(folder, h.Meta.PreApprovedTags, h.Meta.TagsPolicy)
+	}
 	tempExists := false
-	if hastemp, _, err := library.HasTemp(h.Library.Root, id); err == nil {
-		tempExists = hastemp
+	if !deleted {
+		if hastemp, _, err := library.HasTemp(h.Library.Root, id); err == nil {
+			tempExists = hastemp
+		}
 	}
 	doc := map[string]any{
 		"id":    id,
 		"title": meta.Title,
 		"tags":  meta.Tags,
-		"body":  content,
+		"body":  string(content),
 		"temp":  tempExists,
 	}
 	if tempExists {
@@ -500,14 +551,17 @@ func (h *Handlers) getDocument(w http.ResponseWriter, r *http.Request, id string
 		doc["updatedAt"] = meta.UpdatedAt
 		doc["updatedBy"] = meta.UpdatedBy
 	}
-	if meta != nil && meta.LockedBy != "" && meta.LockExpiresAt != nil && meta.LockExpiresAt.After(time.Now()) {
+	if deleted {
+		doc["deleted"] = true
+		if meta != nil && meta.DeletedAt != nil {
+			doc["deletedAt"] = meta.DeletedAt
+		}
+	} else if meta != nil && meta.LockedBy != "" && meta.LockExpiresAt != nil && meta.LockExpiresAt.After(time.Now()) {
 		doc["lockedBy"] = meta.LockedBy
 		doc["lockExpiresAt"] = meta.LockExpiresAt
 	}
-	if folder, err := library.ResolveExisting(h.Library.Root, id); err == nil {
-		if info, err := supplementary.List(filepath.Join(folder, "supplementary")); err == nil {
-			doc["supplementary"] = info
-		}
+	if info, err := supplementary.List(filepath.Join(folder, "supplementary")); err == nil {
+		doc["supplementary"] = info
 	}
 	writeJSON(w, http.StatusOK, doc)
 }
@@ -634,14 +688,101 @@ func (h *Handlers) updateMeta(w http.ResponseWriter, r *http.Request, id string)
 	})
 }
 
+// deleteDocument moves a live document into the trash (`__DELETED__`). The
+// document is never permanently removed here — only the admin "Permanently
+// delete" action and the scheduled purge job can remove it for good. Any
+// checkout held at the time is force-released and cleared from the metadata.
 func (h *Handlers) deleteDocument(w http.ResponseWriter, r *http.Request, id string) {
-	id, err := h.Library.Delete(id)
+	id, err := library.DocumentID(id)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	folder, err := library.ResolveExisting(h.Library.Root, id)
 	if err != nil {
 		writeError(w, statusFor(err), err.Error())
 		return
 	}
-	h.logAction(r, "document deleted: %s", id)
+	// Stamp the deletion time and clear any lock before the move.
+	meta, err := metadata.Load(folder, h.Meta.PreApprovedTags, h.Meta.TagsPolicy)
+	if err != nil {
+		meta = metadata.New(id, "", actorFromRequest(r))
+	}
+	now := time.Now().UTC()
+	meta.DeletedAt = &now
+	meta.LockedBy = ""
+	meta.LockedAt = nil
+	meta.LockExpiresAt = nil
+	if err := meta.Save(folder); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// Release any in-memory lock the user was holding.
+	if h.Deps.LockMgr != nil {
+		h.Deps.LockMgr.ForceRelease(id)
+	}
+	if _, err := library.MoveToTrash(h.Library.Root, id); err != nil {
+		writeError(w, statusFor(err), err.Error())
+		return
+	}
+	h.logAction(r, "document moved to trash: %s", id)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "deleted": true})
+}
+
+// restoreDocument moves a trashed document back into the live library.
+// Admin-only. The deletion marker is cleared from the metadata.
+func (h *Handlers) restoreDocument(w http.ResponseWriter, r *http.Request, id string) {
+	if roleFromRequest(r) != "admin" {
+		writeError(w, http.StatusForbidden, "restoring deleted documents requires the admin role")
+		return
+	}
+	id, err := library.DocumentID(id)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	folder, err := library.ResolveTrashExisting(h.Library.Root, id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("document %q not found in trash", id))
+		return
+	}
+	// Clear the deletion marker before the move.
+	meta, err := metadata.Load(folder, h.Meta.PreApprovedTags, h.Meta.TagsPolicy)
+	if err == nil && meta != nil {
+		meta.DeletedAt = nil
+		meta.ApplyUpdated(actorFromRequest(r))
+		if err := meta.Save(folder); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if _, err := library.RestoreFromTrash(h.Library.Root, id); err != nil {
+		writeError(w, statusFor(err), err.Error())
+		return
+	}
+	h.logAction(r, "document restored from trash: %s", id)
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "restored": true})
+}
+
+// permanentDeleteDocument permanently removes a trashed document. Admin-only;
+// requires an explicit confirmation (the client confirms the 3-second cooldown
+// before sending this).
+func (h *Handlers) permanentDeleteDocument(w http.ResponseWriter, r *http.Request, id string) {
+	if roleFromRequest(r) != "admin" {
+		writeError(w, http.StatusForbidden, "permanently deleting a document requires the admin role")
+		return
+	}
+	id, err := library.DocumentID(id)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, err := library.PurgeDeleted(h.Library.Root, id); err != nil {
+		writeError(w, statusFor(err), err.Error())
+		return
+	}
+	h.logAction(r, "document permanently deleted: %s", id)
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "permanentlyDeleted": true})
 }
 
 func (h *Handlers) listHistory(w http.ResponseWriter, r *http.Request, id string) {
@@ -739,7 +880,7 @@ func (h *Handlers) handleAuth(w http.ResponseWriter, r *http.Request, parts []st
 
 func (h *Handlers) handleSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
-	docs := h.filteredDocuments(r.URL.Query())
+	docs := h.filteredDocuments(r.URL.Query(), false)
 	writeJSON(w, http.StatusOK, map[string]any{"query": q, "documents": docs})
 }
 
@@ -823,6 +964,16 @@ func (h *Handlers) handleDownload(w http.ResponseWriter, r *http.Request, id str
 
 // --- helpers ---
 
+// resolveDocFolder locates a document's folder. When `deleted` is true the
+// document is looked up in the trash; otherwise in the live library.
+func (h *Handlers) resolveDocFolder(id string, deleted bool) (string, error) {
+	if deleted {
+		return library.ResolveTrashExisting(h.Library.Root, id)
+	}
+	return library.ResolveExisting(h.Library.Root, id)
+}
+
+// metaFor loads the metadata sidecar for a live document.
 func (h *Handlers) metaFor(id string) (*metadata.Meta, error) {
 	folder, err := library.ResolveExisting(h.Library.Root, id)
 	if err != nil {

@@ -15,11 +15,11 @@ func testLive() *Live {
 		"scanner":      time.Hour,
 		"lockReaper":   time.Hour,
 		"tempSweeper":  time.Hour,
-		"imageCleanup": time.Hour,
+		"linkCleanup": time.Hour,
 		"reconciler":   time.Hour,
 		"cacheRebuilder": time.Hour,
 		"logPurging":   time.Hour,
-	}, 24*time.Hour, 14, "import")
+	}, 24*time.Hour, 14, 30, "import")
 }
 
 func TestScannerPruneEmptyShards(t *testing.T) {
@@ -82,7 +82,7 @@ func TestTempSweeperPrunesAbandoned(t *testing.T) {
 	}
 }
 
-func TestImageCleanupWiring(t *testing.T) {
+func TestLinkCleanupWiring(t *testing.T) {
 	root := t.TempDir()
 	lib, _ := library.New(root)
 	id, _ := lib.Create("img-doc", "x")
@@ -90,7 +90,7 @@ func TestImageCleanupWiring(t *testing.T) {
 	imagesDir := filepath.Join(folder, "images")
 	os.MkdirAll(imagesDir, 0o755)
 	os.WriteFile(filepath.Join(imagesDir, "img-a.png"), []byte("x"), 0o644)
-	j := &ImageCleanup{
+	j := &LinkCleanup{
 		Library: lib,
 		Live:    testLive(),
 		Cleanup: func(imagesDir string, bodies []string) ([]string, error) {

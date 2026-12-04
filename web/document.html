@@ -111,16 +111,42 @@
 
         <aside id="doc-side" class="doc-side" aria-label="Document">
           <div class="side-card">
-            <h3 class="side-title">Checkout</h3>
-            <span id="lock-state" class="lock-state" role="status"></span>
-            <span id="edit-activity" class="edit-activity" aria-live="polite"></span>
-            <div class="lock-actions">
-              <button id="btn-lock" class="btn btn-outline">Acquire checkout</button>
-              <button id="btn-unlock" class="btn btn-outline" hidden>Release checkout</button>
-              <button id="btn-force-unlock" class="btn btn-outline btn-sm" hidden>Force unlock (admin)</button>
+            <div id="checkout-section">
+              <h3 class="side-title">Checkout</h3>
+              <span id="lock-state" class="lock-state" role="status"></span>
+              <span id="edit-activity" class="edit-activity" aria-live="polite"></span>
+              <div class="lock-actions">
+                <button id="btn-lock" class="btn btn-outline">Acquire checkout</button>
+                <button id="btn-unlock" class="btn btn-outline" hidden>Release checkout</button>
+                <button id="btn-force-unlock" class="btn btn-outline btn-sm" hidden>Force unlock (admin)</button>
+              </div>
+              <p class="muted-sm">Editing, temporary auto-save, commits, tags, history restores and delete all require a checkout.</p>
+              <p id="release-warning" class="release-warning" hidden></p>
             </div>
-            <p class="muted-sm">Editing, temporary auto-save, commits, tags, history restores and delete all require a checkout.</p>
-            <p id="release-warning" class="release-warning" hidden></p>
+
+            <div id="restore-section" class="restore-section" hidden>
+              <h3 class="side-title">Deleted</h3>
+              <p class="muted-sm">This document is in the deleted folder. It is kept there for the configured number of days before it is purged automatically.</p>
+              <p class="muted-sm"><span id="deleted-at"></span></p>
+              <button id="btn-restore" type="button" class="btn btn-outline">Restore document</button>
+            </div>
+
+            <div id="commit-panel" class="commit-section" hidden>
+              <p class="muted-sm">The temporary version auto-saves while checked out. Commit to publish a version.</p>
+              <span id="scratch-state" class="scratch-state" aria-live="polite"></span>
+              <form id="commit-form" class="commit-bar" novalidate>
+                <textarea id="commit-comment" rows="2" maxlength="500" placeholder="Describe this change (required)…"></textarea>
+                <button id="btn-commit" type="submit" class="btn btn-primary" disabled title="Hold the checkout to commit">Commit</button>
+              </form>
+            </div>
+
+            <h3 class="side-title">Details</h3>
+            <dl class="meta-dl">
+              <div><dt>ID</dt><dd id="meta-id"></dd></div>
+              <div><dt>Created</dt><dd id="meta-created"></dd></div>
+              <div><dt>Updated</dt><dd id="meta-updated"></dd></div>
+              <div><dt>By</dt><dd id="meta-by"></dd></div>
+            </dl>
 
             <h3 class="side-title">Tags</h3>
             <div id="tag-chips" class="tag-chips"></div>
@@ -134,14 +160,6 @@
               <button id="tag-add-btn" type="button" class="btn btn-outline btn-sm">Add</button>
             </div>
 
-            <h3 class="side-title">Details</h3>
-            <dl class="meta-dl">
-              <div><dt>ID</dt><dd id="meta-id"></dd></div>
-              <div><dt>Created</dt><dd id="meta-created"></dd></div>
-              <div><dt>Updated</dt><dd id="meta-updated"></dd></div>
-              <div><dt>By</dt><dd id="meta-by"></dd></div>
-            </dl>
-
             <h3 class="side-title">Files</h3>
             <p class="muted-sm">Supplementary files attached to this document. You can drag files into the document window or use the button.</p>
             <ul id="supplementary-list" class="supplementary-list"></ul>
@@ -150,6 +168,7 @@
               <input id="file-input" type="file" multiple hidden aria-label="Supplementary files">
             </div>
 
+            <div class="section-divider" id="download-section">
             <h3 class="side-title">Download</h3>
             <p class="muted-sm">Download the committed document (any state).</p>
             <label id="include-supplement-row" class="download-checkbox" hidden>
@@ -165,23 +184,21 @@
               <button id="btn-download" type="button" class="btn btn-outline btn-sm">Download</button>
             </div>
             <p id="download-note" class="muted-sm"></p>
+            </div>
 
+            <div class="section-divider" id="history-section">
             <h3 class="side-title">Version history</h3>
             <ul id="history-list" class="history-list"></ul>
+            </div>
           </div>
 
-          <div class="side-card side-commit" id="side-commit-card" hidden>
-            <h3 class="side-title">Commit changes</h3>
-            <p class="muted-sm">The temporary version auto-saves while checked out. Commit to publish a version.</p>
-            <span id="scratch-state" class="scratch-state" aria-live="polite"></span>
-            <form id="commit-form" class="commit-bar" novalidate>
-              <textarea id="commit-comment" rows="2" maxlength="500" placeholder="Describe this change (required)…"></textarea>
-              <button id="btn-commit" type="submit" class="btn btn-primary" disabled title="Hold the checkout to commit">Commit</button>
-            </form>
+          <div class="side-card side-delete" id="side-delete-card">
+            <h3 class="side-title">Delete</h3>
             <div class="side-danger">
               <button id="btn-delete" class="btn btn-danger" disabled>Delete document</button>
               <button id="btn-delete-confirm" class="btn btn-danger btn-confirm" hidden>Confirm delete</button>
             </div>
+            <p id="delete-note" class="muted-sm" hidden></p>
           </div>
         </aside>
 

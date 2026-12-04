@@ -26,6 +26,7 @@ const Api = {
     if (filter.author) qs.set('author', filter.author);
     if (filter.from) qs.set('from', filter.from);
     if (filter.to) qs.set('to', filter.to);
+    if (filter.deleted) qs.set('deleted', '1');
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return this.request(`/api/documents${suffix}`, { json: true });
   },
@@ -108,6 +109,12 @@ const Api = {
   },
   deleteDocument(id) {
     return this.request(`/api/documents/${id}`, { method: 'DELETE', json: true });
+  },
+  restoreDocument(id) {
+    return this.request(`/api/documents/${id}/restore`, { method: 'POST', json: true });
+  },
+  permanentDeleteDocument(id) {
+    return this.request(`/api/documents/${id}/permanent`, { method: 'DELETE', json: true });
   },
 
   // Scratch files (spec §5.2)

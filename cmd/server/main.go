@@ -156,26 +156,31 @@ func main() {
 		"scanner":        time.Duration(cfg.JobIntervals.Scanner) * time.Second,
 		"lockReaper":     time.Duration(cfg.JobIntervals.LockReaper) * time.Second,
 		"tempSweeper":    time.Duration(cfg.JobIntervals.TempSweeper) * time.Second,
-		"imageCleanup":   time.Duration(cfg.JobIntervals.ImageCleanup) * time.Second,
+		"linkCleanup":   time.Duration(cfg.JobIntervals.LinkCleanup) * time.Second,
 		"reconciler":     time.Duration(cfg.JobIntervals.Reconciler) * time.Second,
 		"cacheRebuilder": time.Duration(cfg.JobIntervals.CacheRebuilder) * time.Second,
 		"logPurging":     time.Duration(cfg.JobIntervals.LogPurging) * time.Second,
+		"deletedPurge":   time.Duration(cfg.JobIntervals.DeletedPurge) * time.Second,
 		"importer":       time.Duration(cfg.ImportScanIntervalSeconds) * time.Second,
-	}, time.Duration(cfg.TempFileMaxAgeSeconds)*time.Second, cfg.LogRetentionDays, cfg.Resolve(cfg.ImportFolder))
+	}, time.Duration(cfg.TempFileMaxAgeSeconds)*time.Second, cfg.LogRetentionDays, cfg.DeletedDocumentsRetentionDays, cfg.Resolve(cfg.ImportFolder))
+	live.SetDeletedRetentionDays(cfg.DeletedDocumentsRetentionDays)
 
 	runner := jobs.NewRunner()
 	runner.Add(&jobs.Scanner{Library: lib, Live: live})
 	runner.Add(&jobs.LockReaper{Manager: lockMgr, Live: live, OnRelease: clearPersistedLock})
 	runner.Add(&jobs.TempSweeper{Library: lib, Live: live})
 	runner.Add(&jobs.Reconciler{Library: lib, Live: live, OnChange: func(id string) {}})
-	if cfg.JobIntervals.ImageCleanup > 0 {
-		runner.Add(&jobs.ImageCleanup{Library: lib, Live: live, Cleanup: images.Cleanup})
+	if cfg.JobIntervals.LinkCleanup > 0 {
+		runner.Add(&jobs.LinkCleanup{Library: lib, Live: live, Cleanup: images.Cleanup})
 	}
 	if cfg.JobIntervals.CacheRebuilder > 0 {
 		runner.Add(&jobs.CacheRebuilder{Live: live})
 	}
 	if cfg.JobIntervals.LogPurging > 0 {
 		runner.Add(&jobs.LogPurging{SystemLog: systemLog, ActionsLog: actionsLog, Live: live})
+	}
+	if cfg.JobIntervals.DeletedPurge > 0 {
+		runner.Add(&jobs.DeletedPurge{Library: lib, Live: live})
 	}
 	if cfg.ImportScanIntervalSeconds > 0 {
 		runner.Add(&jobs.Importer{

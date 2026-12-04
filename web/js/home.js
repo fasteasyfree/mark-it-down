@@ -8,8 +8,10 @@
   const els = {
     docList: $('#doc-list'),
     docCount: $('#doc-count'),
+    headTitle: $('#home-head-title'),
     filterNote: $('#filter-note'),
     filterQ: $('#filter-q'),
+    showDeletedBtn: $('#btn-show-deleted'),
     banner: $('#home-banner'),
     recentSection: $('#recent-section'),
     recentList: $('#recent-list'),
@@ -21,6 +23,7 @@
 
   let filterTimer = null;
   let cachedAllDocs = null;  // last unfiltered list (drives cloud + recent)
+  let showDeleted = false;  // admin-only: list deleted documents instead
 
   // selected tags (synced to the URL query string)
   const url = new URL(window.location.href);
@@ -34,10 +37,12 @@
   }
 
   function currentFilters() {
-    return {
+    const f = {
       q: els.filterQ.value.trim(),
       tags: selectedTags.slice(),
     };
+    if (showDeleted) f.deleted = true;
+    return f;
   }
 
   function hasFilters() {
@@ -200,8 +205,8 @@
       const li = document.createElement('li');
       li.className = 'empty';
       li.textContent = hasFilters()
-        ? 'No documents match the current filters.'
-        : 'No documents yet — create one to get started.';
+        ? (showDeleted ? 'No deleted documents match the current filters.' : 'No documents match the current filters.')
+        : (showDeleted ? 'No deleted documents.' : 'No documents yet — create one to get started.');
       els.docList.appendChild(li);
       return;
     }
@@ -230,6 +235,7 @@
         if (!isNaN(d)) bits.push(d.toLocaleDateString());
       }
       if (doc.lockedBy) bits.push('locked');
+      if (showDeleted) bits.push('deleted');
       meta.textContent = bits.join(' · ');
 
       if (doc.tags && doc.tags.length) {
@@ -270,10 +276,12 @@
   }
 
   async function load() {
-    // unfiltered list: drives the recent section, tag cloud, and prune
+    // unfiltered list: drives the tag cloud and the prune — for the deleted
+    // view it covers the deleted set only; the recent section always uses
+    // the regular library and is not affected by the toggle.
     let allDocs = cachedAllDocs || [];
     try {
-      const res = await Api.listDocuments({});
+      const res = await Api.listDocuments(showDeleted ? { deleted: true } : {});
       allDocs = res.documents || [];
       cachedAllDocs = allDocs;
     } catch (err) {
@@ -282,7 +290,7 @@
       allDocs = cachedAllDocs || [];
     }
 
-    renderRecent(allDocs);
+    renderRecent(showDeleted ? await fetchRegularDocs() : allDocs);
     renderTagCloud(allDocs);
 
     // filtered list (q + selected tag)
@@ -296,6 +304,17 @@
       li.textContent = 'Failed to load documents.';
       els.docList.appendChild(li);
       showBanner('Failed to load documents: ' + err.message);
+    }
+  }
+
+  // The Recently worked on section always shows live documents, regardless of
+  // the deleted toggle (it is not part of the filtered view).
+  async function fetchRegularDocs() {
+    try {
+      const res = await Api.listDocuments({});
+      return res.documents || [];
+    } catch (_) {
+      return [];
     }
   }
 
@@ -318,7 +337,44 @@
     els.tagFilterInput.addEventListener('input', scheduleCloudOnly);
   }
 
+  function applyDeletedToggle() {
+    const btn = els.showDeletedBtn;
+    if (!btn) return;
+    const role = window.UserSwitcher && typeof window.UserSwitcher.currentRole === 'function'
+      ? window.UserSwitcher.currentRole()
+      : null;
+    const isAdmin = role === 'admin';
+    btn.hidden = !isAdmin;
+    if (!isAdmin && showDeleted) {
+      showDeleted = false;
+      btn.setAttribute('aria-pressed', 'false');
+      btn.textContent = 'Show deleted';
+    }
+    if (isAdmin) {
+      btn.textContent = showDeleted ? 'Show live' : 'Show deleted';
+      btn.setAttribute('aria-pressed', String(showDeleted));
+    }
+    if (els.headTitle) els.headTitle.textContent = showDeleted ? 'Deleted documents' : 'Documents';
+  }
+
+  if (els.showDeletedBtn) {
+    els.showDeletedBtn.addEventListener('click', () => {
+      showDeleted = !showDeleted;
+      if (showDeleted && selectedTags.length) {
+        // keep tags — they behave in the same way, just over the deleted set
+      }
+      applyDeletedToggle();
+      load();
+    });
+  }
+
+  window.onUserChanged = () => {
+    applyDeletedToggle();
+    load();
+  };
+
   UserSwitcher.load().then(() => {
+    applyDeletedToggle();
     syncUrl();
     load();
   });

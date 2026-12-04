@@ -42,7 +42,7 @@ func testManagementServer(t *testing.T) (*httptest.Server, string, *jobs.Runner,
   "maxVersionsPerDocument": 20,
   "tempFileMaxAgeSeconds": 86400,
   "tags": {"policy":"open"},
-  "jobIntervalsSeconds": {"scanner":300,"lockReaper":60,"tempSweeper":600,"imageCleanup":3600,"reconciler":300,"cacheRebuilder":0,"logPurging":86400},
+  "jobIntervalsSeconds": {"scanner":300,"lockReaper":60,"tempSweeper":600,"linkCleanup":3600,"reconciler":300,"cacheRebuilder":0,"logPurging":86400},
   "logLevel": "info",
   "logRetentionDays": 14,
   "importFolder": "import",
@@ -54,9 +54,9 @@ func testManagementServer(t *testing.T) (*httptest.Server, string, *jobs.Runner,
 
 	live := jobs.NewLive(map[string]time.Duration{
 		"scanner": 300 * time.Second, "lockReaper": 60 * time.Second, "tempSweeper": 600 * time.Second,
-		"imageCleanup": 3600 * time.Second, "reconciler": 300 * time.Second, "cacheRebuilder": 0,
+		"linkCleanup": 3600 * time.Second, "reconciler": 300 * time.Second, "cacheRebuilder": 0,
 		"logPurging": 86400 * time.Second, "importer": 60 * time.Second,
-	}, 86400*time.Second, 14, "import")
+	}, 86400*time.Second, 14, 30, "import")
 
 	runner := jobs.NewRunner()
 	runner.Add(&jobs.Scanner{Library: lib, Live: live})

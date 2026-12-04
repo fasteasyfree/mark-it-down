@@ -129,19 +129,19 @@ func (j *TempSweeper) Run() error {
 	return nil
 }
 
-// ImageCleanup removes unreferenced images (spec §10, §5.3). It also removes
+// LinkCleanup removes unreferenced images (spec §10, §5.3). It also removes
 // supplementary files that are not referenced by ANY markdown version
 // (current + historical). Both checks consider every markdown body (current
 // and historical) so a file referenced by an older version is never pruned.
-type ImageCleanup struct {
+type LinkCleanup struct {
 	Library  *library.Library
 	Live     *Live
 	Cleanup  func(imagesDir string, bodies []string) ([]string, error)
 }
 
-func (j *ImageCleanup) Name() string     { return "imageCleanup" }
-func (j *ImageCleanup) Interval() time.Duration { return j.Live.GetInterval("imageCleanup") }
-func (j *ImageCleanup) Run() error {
+func (j *LinkCleanup) Name() string     { return "linkCleanup" }
+func (j *LinkCleanup) Interval() time.Duration { return j.Live.GetInterval("linkCleanup") }
+func (j *LinkCleanup) Run() error {
 	ids, err := j.Library.List()
 	if err != nil {
 		return err
