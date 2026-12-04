@@ -451,3 +451,60 @@ func TestExplicitLinkCleanupWinsOverLegacy(t *testing.T) {
 		t.Fatalf("LinkCleanup = %d, want 120 (explicit key wins)", cfg.JobIntervals.LinkCleanup)
 	}
 }
+
+func TestLegacyMaxSupplementaryBytesMigratedToMiB(t *testing.T) {
+	// An old config.json carrying the byte cap keeps working after the rename
+	// to MiB (rounded up so the cap is never tightened).
+	path, _ := writeValid(t)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	delete(raw, "maxSupplementaryMiB")
+	raw["maxSupplementaryBytes"] = 26214400 // 25 MiB exactly
+	data, _ = json.Marshal(raw)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxSupplementaryMiB != 25 {
+		t.Fatalf("MaxSupplementaryMiB = %d, want 25 (migrated from 26214400 bytes)", cfg.MaxSupplementaryMiB)
+	}
+	if cfg.MaxSupplementaryBytes != 0 {
+		t.Fatalf("legacy MaxSupplementaryBytes field should be zeroed, got %d", cfg.MaxSupplementaryBytes)
+	}
+}
+
+func TestLegacyMaxSupplementaryBytesRoundsUp(t *testing.T) {
+	path, _ := writeValid(t)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	delete(raw, "maxSupplementaryMiB")
+	raw["maxSupplementaryBytes"] = 1024*1024 + 1 // 1 MiB + 1 byte
+	data, _ = json.Marshal(raw)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxSupplementaryMiB != 2 {
+		t.Fatalf("MaxSupplementaryMiB = %d, want 2 (rounded up)", cfg.MaxSupplementaryMiB)
+	}
+}

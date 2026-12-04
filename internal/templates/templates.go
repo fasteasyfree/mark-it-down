@@ -88,3 +88,20 @@ func Load(dir, name string) (string, error) {
 	}
 	return string(data), nil
 }
+
+// Save overwrites the named template file with the given content. The file
+// must already exist (templates are created outside the application; the
+// management page manages them in place) and the content must be non-empty.
+func Save(dir, name, content string) error {
+	if strings.TrimSpace(content) == "" {
+		return fmt.Errorf("template %q: content must not be empty", name)
+	}
+	path, err := Resolve(dir, name)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		return fmt.Errorf("write template %q: %w", name, err)
+	}
+	return nil
+}

@@ -66,8 +66,8 @@ main keys:
   `lockConfirmTimeoutSeconds`, `maxVersionsPerDocument`,
   `tempFileMaxAgeSeconds`, `tags`, `preApprovedTags`, `enableHotReload`,
   `systemTagsFile` (default `tags.txt`), `mandatoryTags` (default `[]`).
-  `maxSupplementaryBytes` — cap on one supplementary-file upload in bytes
-  (default 25 MiB; 1024–100 MiB).
+  `maxSupplementaryMiB` — cap on one supplementary-file upload in MiB
+  (default 25 MiB; 1–100 MiB).
 - `deletedDocumentsRetentionDays` — how long a trashed document is kept in
   `__DELETED__` before the purge job removes it for good (default 30).
 - `jobDescriptions` — optional map of job name → human-readable description
@@ -113,12 +113,17 @@ main keys:
   referenced by any markdown version (current or historical) — are pruned
   by the cleanup job. Markdown/HTML exports can include the `supplementary/`
   folder in the zip ("Include supplementary files in the zip" checkbox).
-  The per-file cap is configurable via `maxSupplementaryBytes`.
+  The per-file cap is configurable via `maxSupplementaryMiB`.
 - **Export** — Markdown (plain `.md`, or a zip with the `images/` folder when
   images exist), HTML (same zip behaviour), and PDF via the rayomd CLI
   (`utilities/rayomd`) with the option hidden when the executable is missing.
-- **Templates** — markdown templates in `templates/`; creation form has a
-  Template dropdown (Blank + each template, configured default).
+- **Templates** — markdown templates in `templates/`; the creation form has a
+  Template dropdown (Blank + each template, configured default). The
+  management page lists the templates as thumbnails (same style as the
+  homepage "Recently worked on" section); clicking one pops the shared Toast
+  editor into the page with Save/Cancel buttons. Template editing uses the
+  same editor as documents (WYSIWYG), but images and supplementary files are
+  not supported.
 - **Scheduled jobs & management** — scanner, lock reaper, temp sweeper,
   link cleanup (also cleans unreferenced supplementary files; both checks
   consider every markdown version, current + historical), reconciler,
@@ -127,12 +132,13 @@ main keys:
   `manual`). Admin management page — each job shows its friendly name,
   purpose (read from `jobDescriptions` in `config.json`, with built-in
   defaults), status and last-run time, plus a manual invocation button and
-  an inline interval editor per job (seconds in, human-readable label under
-  the input, saved live through the config endpoint). The separate
-  Configuration form exposes the live-applicable keys — including
+  an inline editable "Edit interval" section (seconds in, human-readable
+  label under the input, saved live through the config endpoint) and a
+  Templates section beside it. The separate Configuration form exposes the
+  live-applicable keys — including
   `maxVersionsPerDocument`, `systemTagsFile`, `mandatoryTags`,
   `templateDirectory`, `defaultTemplate` (as a drop-down of the templates in
-  the active templates folder), `rayomdPath`, `maxSupplementaryBytes` and
+  the active templates folder), `rayomdPath`, `maxSupplementaryMiB` and
   `deletedDocumentsRetentionDays` — while keys that require a restart are
   deliberately not editable.
 - **Locking** — multi-user checkout with TTL, confirm-timeout, persisted

@@ -93,9 +93,12 @@ type Config struct {
 	SystemTagsFile       string                  `json:"systemTagsFile"`
 	MandatoryTags        []string                `json:"mandatoryTags"`
 	EnableHotReload      bool                     `json:"enableHotReload"`
-	// MaxSupplementaryBytes caps one supplementary upload (bytes). 0 means
-	// "unset" — defaults to the package default (25 MiB).
+	// MaxSupplementaryBytes is the legacy key — kept for backwards
+	// compatibility (renamed to maxSupplementaryMiB).
 	MaxSupplementaryBytes int64                   `json:"maxSupplementaryBytes"`
+	// MaxSupplementaryMiB caps one supplementary upload, in MiB. 0 means
+	// "unset" — defaults to 25 MiB.
+	MaxSupplementaryMiB  int                      `json:"maxSupplementaryMiB"`
 	// JobDescriptions is an optional map of job name -> human-readable
 	// description shown in the management page's Schedules & maintenance
 	// section (stored in config.json; absent descriptions fall back to the
@@ -131,6 +134,13 @@ func Load(path string) (*Config, error) {
 		c.JobIntervals.LinkCleanup = c.JobIntervals.ImageCleanup
 	}
 	c.JobIntervals.ImageCleanup = 0
+	// Backwards compatibility: the supplementary cap was renamed from bytes
+	// to MiB. A file carrying only the legacy key keeps working (rounded up
+	// so the cap is never tightened below its configured value).
+	if c.MaxSupplementaryMiB == 0 && c.MaxSupplementaryBytes > 0 {
+		c.MaxSupplementaryMiB = int((c.MaxSupplementaryBytes + 1024*1024 - 1) / (1024 * 1024))
+	}
+	c.MaxSupplementaryBytes = 0
 	c.RootDir = rootDir(path)
 	c.applyDefaults()
 	if err := c.validate(); err != nil {
@@ -190,8 +200,8 @@ func (c *Config) applyDefaults() {
 	if strings.TrimSpace(c.TemplateDirectory) == "" {
 		c.TemplateDirectory = "templates"
 	}
-	if c.MaxSupplementaryBytes <= 0 {
-		c.MaxSupplementaryBytes = 25 * 1024 * 1024
+	if c.MaxSupplementaryMiB <= 0 {
+		c.MaxSupplementaryMiB = 25
 	}
 	if c.DeletedDocumentsRetentionDays <= 0 {
 		c.DeletedDocumentsRetentionDays = 30
@@ -351,11 +361,11 @@ func (c *Config) validate() error {
 	if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(c.SystemTagsFile)), ".txt") {
 		return &ValidationError{Field: "systemTagsFile", Err: fmt.Errorf("must be a .txt file name")}
 	}
-	if c.MaxSupplementaryBytes < 1024 {
-		return &ValidationError{Field: "maxSupplementaryBytes", Err: fmt.Errorf("must be >= 1024")}
+	if c.MaxSupplementaryMiB < 1 {
+		return &ValidationError{Field: "maxSupplementaryMiB", Err: fmt.Errorf("must be >= 1 MiB")}
 	}
-	if c.MaxSupplementaryBytes > 100*1024*1024 {
-		return &ValidationError{Field: "maxSupplementaryBytes", Err: fmt.Errorf("must be <= 104857600 (100 MiB)")}
+	if c.MaxSupplementaryMiB > 100 {
+		return &ValidationError{Field: "maxSupplementaryMiB", Err: fmt.Errorf("must be <= 100 MiB")}
 	}
 	for i, t := range c.MandatoryTags {
 		tag := strings.ToLower(strings.TrimSpace(t))

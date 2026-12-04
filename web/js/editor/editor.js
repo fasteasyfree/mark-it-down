@@ -17,6 +17,7 @@ const Editor = (() => {
   let instance = null;        // the Toast instance (editable editor or viewer)
   let host = null;            // host element
   let isViewer = false;       // true when `instance` is a read-only viewer
+  let allowImages = true;     // image uploads (document-only)
   let currentDocId = null;
   let currentBody = '';       // canonical markdown currently shown
 
@@ -182,7 +183,15 @@ const Editor = (() => {
       currentBody = value;
       if (onChangeCb) onChangeCb(value);
     });
-    instance.addHook('addImageBlobHook', (file, callback) => uploadImageFile(file, callback));
+    if (allowImages && currentDocId) {
+      instance.addHook('addImageBlobHook', (file, callback) => uploadImageFile(file, callback));
+    } else if (!allowImages) {
+      // No images at all (e.g. the template editor) — reject the blob with a
+      // message rather than inserting an unresolvable blob URL.
+      instance.addHook('addImageBlobHook', () => {
+        if (onErrorCb) onErrorCb('Images are not supported here.');
+      });
+    }
     bindResize();
     requestAnimationFrame(() => syncHeight());
     // After the editor settles, re-sync the canonical body to its own
@@ -202,6 +211,7 @@ const Editor = (() => {
     destroyInstance();
     imageExtById.clear();
     currentDocId = opts.docId || null;
+    allowImages = opts.allowImages !== false;
     currentBody = '';
     changeSuppressed = false;
     host = opts.container;

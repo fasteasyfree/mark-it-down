@@ -55,7 +55,6 @@
   "defaultTemplate": "",
   "systemTagsFile": "tags.txt",
   "mandatoryTags": [],
-  "maxSupplementaryBytes": 26214400,
   "deletedDocumentsRetentionDays": 30,
   "jobDescriptions": {
     "scanner": "Walks the library and refreshes document health and shard state.",
@@ -67,5 +66,6 @@
     "deletedPurge": "Deletes documents that have been in the trash folder longer than the configured retention window.",
     "importer": "Imports markdown files from the import folder into the library.",
     "linkCleanup": "Deletes images and supplementary files no longer referenced by links (any markdown version, current or historical)."
-  }
+  },
+  "maxSupplementaryMiB": 25
 }

@@ -211,4 +211,9 @@ Api.management = {
   postConfig(payload) {
     return Api.request('/api/management/config', { method: 'POST', json: true, body: JSON.stringify(payload) });
   },
+  listTemplates() { return Api.request('/api/management/templates', { json: true }); },
+  getTemplate(name) { return Api.request(`/api/management/templates/${encodeURIComponent(name)}`, { json: true }); },
+  saveTemplate(name, content) {
+    return Api.request(`/api/management/templates/${encodeURIComponent(name)}`, { method: 'PUT', json: true, body: JSON.stringify({ content }) });
+  },
 };

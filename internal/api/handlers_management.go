@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/mark-it-down/mark-it-down/internal/locks"
 	"github.com/mark-it-down/mark-it-down/internal/logging"
 	"github.com/mark-it-down/mark-it-down/internal/tags"
+	"github.com/mark-it-down/mark-it-down/internal/templates"
 )
 
 // MgmtDeps carries the collaborators needed by the management endpoints.
@@ -61,7 +63,7 @@ var editableConfigKeys = []string{
 	"templateDirectory",
 	"defaultTemplate",
 	"rayomdPath",
-	"maxSupplementaryBytes",
+	"maxSupplementaryMiB",
 	"deletedDocumentsRetentionDays",
 }
 
@@ -285,7 +287,7 @@ func (h *Handlers) applyConfigChanges(cfg *config.Config) {
 		h.Deps.Mgmt.MaxVersionsPerDocument.Store(int32(cfg.MaxVersionsPerDocument))
 	}
 	if h.Deps.Mgmt.MaxSupplementaryBytes != nil {
-		h.Deps.Mgmt.MaxSupplementaryBytes.Store(cfg.MaxSupplementaryBytes)
+		h.Deps.Mgmt.MaxSupplementaryBytes.Store(int64(cfg.MaxSupplementaryMiB) * 1024 * 1024)
 	}
 	if h.Deps.Mgmt.Tags != nil {
 		_ = h.Deps.Mgmt.Tags.SetMandatory(cfg.MandatoryTags)
@@ -344,7 +346,7 @@ func editableConfigSnapshot(cfg *config.Config) map[string]any {
 		"templateDirectory":      cfg.TemplateDirectory,
 		"defaultTemplate":        cfg.DefaultTemplate,
 		"rayomdPath":             cfg.RayomdPath,
-		"maxSupplementaryBytes":  cfg.MaxSupplementaryBytes,
+		"maxSupplementaryMiB":  cfg.MaxSupplementaryMiB,
 		"deletedDocumentsRetentionDays": cfg.DeletedDocumentsRetentionDays,
 		"jobDescriptions":      cfg.JobDescriptions,
 	}
@@ -363,6 +365,96 @@ func readJSONMap(path string) (map[string]any, error) {
 	return m, nil
 }
 
+// templatesDir returns the configured templates directory, or an error if it
+// is not set up.
+func (h *Handlers) templatesDir() (string, error) {
+	if h.Deps.Mgmt == nil || h.Deps.Mgmt.TemplatesDir == nil {
+		return "", fmt.Errorf("templates not available")
+	}
+	dir := h.Deps.Mgmt.TemplatesDir.String()
+	if dir == "" {
+		return "", fmt.Errorf("templates not available")
+	}
+	return dir, nil
+}
+
+// handleMgmtTemplatesList handles GET /api/management/templates.
+func (h *Handlers) handleMgmtTemplatesList(w http.ResponseWriter, r *http.Request) {
+	if !h.mgmtRequired(w, r) {
+		return
+	}
+	dir, err := h.templatesDir()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	templates, err := templates.List(dir)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"templates": templates})
+}
+
+// handleMgmtTemplateGet handles GET /api/management/templates/{name} — one
+// template's full content (admin-only).
+func (h *Handlers) handleMgmtTemplateGet(w http.ResponseWriter, r *http.Request, parts []string) {
+	if !h.mgmtRequired(w, r) {
+		return
+	}
+	if len(parts) != 3 {
+		writeError(w, http.StatusBadRequest, "expected /api/management/templates/{name}")
+		return
+	}
+	dir, err := h.templatesDir()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	name := parts[2]
+	content, err := templates.Load(dir, name)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"name": name, "label": strings.TrimSuffix(name, filepath.Ext(name)), "content": content})
+}
+
+// handleMgmtTemplateSave handles PUT /api/management/templates/{name} —
+// overwrites an existing template with the supplied content.
+func (h *Handlers) handleMgmtTemplateSave(w http.ResponseWriter, r *http.Request, parts []string) {
+	if !h.mgmtRequired(w, r) {
+		return
+	}
+	if len(parts) != 3 {
+		writeError(w, http.StatusBadRequest, "expected /api/management/templates/{name}")
+		return
+	}
+	dir, err := h.templatesDir()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	var body struct {
+		Content string `json:"content"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	name := parts[2]
+	if err := templates.Save(dir, name, body.Content); err != nil {
+		status := http.StatusUnprocessableEntity
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		writeError(w, status, err.Error())
+		return
+	}
+	h.logAction(r, "template updated: %s", name)
+	writeJSON(w, http.StatusOK, map[string]any{"name": name, "saved": true})
+}
+
 // handleManagement routes /api/management/*.
 func (h *Handlers) handleManagement(w http.ResponseWriter, r *http.Request, parts []string) {
 	if len(parts) == 2 && parts[1] == "jobs" && r.Method == http.MethodGet {
@@ -371,6 +463,22 @@ func (h *Handlers) handleManagement(w http.ResponseWriter, r *http.Request, part
 	}
 	if len(parts) == 4 && parts[1] == "jobs" && parts[3] == "run" && r.Method == http.MethodPost {
 		h.handleMgmtJobsRun(w, r, parts)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "templates" && r.Method == http.MethodGet {
+		h.handleMgmtTemplatesList(w, r)
+		return
+	}
+	if len(parts) == 3 && parts[1] == "templates" {
+		if r.Method == http.MethodGet {
+			h.handleMgmtTemplateGet(w, r, parts)
+			return
+		}
+		if r.Method == http.MethodPut {
+			h.handleMgmtTemplateSave(w, r, parts)
+			return
+		}
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	if len(parts) == 2 && parts[1] == "config" {

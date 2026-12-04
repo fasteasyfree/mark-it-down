@@ -7,6 +7,7 @@
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" type="image/png" href="/logo.png">
   <link rel="stylesheet" href="/vendor/font-awesome/css/all.min.css">
+  <link rel="stylesheet" href="/vendor/toast-ui-editor/toastui-editor.min.css">
   <link rel="stylesheet" href="/css/app.css">
   <script>
   (function () {
@@ -42,8 +43,27 @@
     <div id="mgmt-content" hidden>
       <section class="mgmt-section" aria-label="Schedules">
         <h2><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> Schedules &amp; maintenance</h2>
-        <p class="mgmt-hint">Scheduled jobs and the maintenance purge. Last run time, status, interval and a manual invocation per job — intervals can be retuned in place without a restart. Descriptions come from <code>jobDescriptions</code> in <code>config.json</code>.</p>
+        <p class="mgmt-hint">Scheduled jobs and the maintenance purge. The title, interval, last-run time, run count and Run now button are always visible; expand a row for the description and the interval editor. Descriptions come from <code>jobDescriptions</code> in <code>config.json</code>.</p>
         <div id="mgmt-jobs" class="mgmt-jobs"></div>
+      </section>
+
+      <section class="mgmt-section" aria-label="Templates">
+        <h2><i class="fa-solid fa-file-lines" aria-hidden="true"></i> Templates</h2>
+        <p class="mgmt-hint">Markdown templates used when creating a new document. Click a template to edit it in place — no images or supplementary files are supported.</p>
+        <div id="mgmt-templates" class="mgmt-templates"></div>
+        <div id="mgmt-template-editor" class="mgmt-template-editor" hidden>
+          <div class="mgmt-template-head">
+            <strong id="mgmt-template-title"></strong>
+            <span class="mgmt-template-sub">Editing in place — changes are saved to the templates folder.</span>
+          </div>
+          <div id="mgmt-template-frame" class="mgmt-template-frame">
+            <div id="mgmt-template-container" class="mgmt-template-container"></div>
+          </div>
+          <div class="mgmt-template-actions">
+            <button id="mgmt-template-save" type="button" class="btn btn-primary btn-sm">Save</button>
+            <button id="mgmt-template-cancel" type="button" class="btn btn-outline btn-sm">Cancel</button>
+          </div>
+        </div>
       </section>
 
       <section class="mgmt-section" aria-label="Configuration">
@@ -97,8 +117,8 @@
             <label>rayomd executable (relative path)
               <input id="cfg-rayomd-path" type="text" placeholder="utilities/rayomd">
             </label>
-            <label>Max supplementary file size (bytes)
-              <input id="cfg-max-supplementary" type="number" min="1024" step="1024" placeholder="26214400">
+            <label>Max supplementary file size (MiB)
+              <input id="cfg-max-supplementary" type="number" min="1" step="1" placeholder="25">
             </label>
             <label>Deleted-document retention (days)
               <input id="cfg-deleted-retention" type="number" min="1" step="1" placeholder="30">
@@ -113,9 +133,11 @@
     </div>
   </main>
 
+  <script src="/vendor/toast-ui-editor/toastui-editor-all.min.js"></script>
   <script src="/js/api.js"></script>
   <script src="/js/user.js"></script>
   <script src="/js/theme.js"></script>
+  <script src="/js/editor/editor.js"></script>
   <script src="/js/management.js"></script>
 </body>
 </html>

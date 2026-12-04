@@ -11,6 +11,13 @@
     denied: $('#mgmt-denied'),
     content: $('#mgmt-content'),
     jobs: $('#mgmt-jobs'),
+    templates: $('#mgmt-templates'),
+    templateEditor: $('#mgmt-template-editor'),
+    templateTitle: $('#mgmt-template-title'),
+    templateFrame: $('#mgmt-template-frame'),
+    templateContainer: $('#mgmt-template-container'),
+    templateSave: $('#mgmt-template-save'),
+    templateCancel: $('#mgmt-template-cancel'),
     form: $('#mgmt-config-form'),
     apply: $('#mgmt-apply'),
     reload: $('#mgmt-reload'),
@@ -129,6 +136,10 @@
     return fromConfig || DEFAULT_JOB_DESCRIPTIONS[j.name] || '';
   }
 
+  // Tracks which job rows are expanded so the expanded state survives
+  // list re-renders (e.g. after a save or a manual run).
+  const expandedJobs = new Set();
+
   function renderJobs(statuses) {
     els.jobs.innerHTML = '';
     if (!statuses || !statuses.length) {
@@ -138,19 +149,25 @@
     for (const j of statuses) {
       const row = el('div', 'mgmt-job');
 
+      // Head: the job's friendly name.
       const head = el('div', 'mgmt-job-head');
-      const title = el('strong', 'mgmt-job-name', JOB_LABELS[j.name] || j.name);
-      head.appendChild(title);
+      head.appendChild(el('strong', 'mgmt-job-name', JOB_LABELS[j.name] || j.name));
       row.appendChild(head);
 
-      const desc = jobDescription(j);
-      if (desc) row.appendChild(el('p', 'mgmt-job-desc', desc));
-
+      // Body: status + visible Interval / Last run / Runs labels.
       const body = el('div', 'mgmt-job-body');
       const meta = el('div', 'mgmt-job-meta');
-      meta.appendChild(el('span', '', `Interval: ${fmtInterval(j.intervalSeconds)}`));
-      meta.appendChild(el('span', '', `Last run: ${relTime(j.lastRunAt)}`));
-      meta.appendChild(el('span', '', `Runs: ${j.runCount || 0}`));
+      const metaItems = [
+        ['Interval:', fmtInterval(j.intervalSeconds)],
+        ['Last run:', relTime(j.lastRunAt)],
+        ['Runs:', String(j.runCount || 0)],
+      ];
+      for (const [label, value] of metaItems) {
+        const item = el('span', 'mgmt-job-meta-item');
+        item.appendChild(el('strong', 'mgmt-job-meta-label', label));
+        item.appendChild(document.createTextNode(' ' + value));
+        meta.appendChild(item);
+      }
       body.appendChild(meta);
 
       const foot = el('div', 'mgmt-job-foot');
@@ -163,15 +180,29 @@
 
       row.appendChild(body);
 
-      // Right-hand column: Run now + the inline interval editor (for
-      // jobs whose interval is editable here).
+      // Run now — always visible.
       const actions = el('div', 'mgmt-job-actions');
       const btn = el('button', 'btn btn-sm btn-outline', '▶ Run now');
       btn.type = 'button';
       btn.addEventListener('click', () => runJob(j.name, btn));
       actions.appendChild(btn);
+      row.appendChild(actions);
 
-      if (EDITABLE_INTERVALS.includes(j.name)) {
+      // Expandable: description + interval editor.
+      const details = document.createElement('details');
+      details.className = 'mgmt-job-expand';
+      details.open = expandedJobs.has(j.name);
+      details.addEventListener('toggle', () => {
+        if (details.open) expandedJobs.add(j.name);
+        else expandedJobs.delete(j.name);
+      });
+      const hasEditor = EDITABLE_INTERVALS.includes(j.name);
+      details.appendChild(el('summary', 'mgmt-job-expand-summary', hasEditor ? 'Edit interval' : 'Details'));
+
+      const desc = jobDescription(j);
+      if (desc) details.appendChild(el('p', 'mgmt-job-desc', desc));
+
+      if (hasEditor) {
         const jobForm = el('form', 'mgmt-interval-form');
         jobForm.noValidate = true;
         const input = document.createElement('input');
@@ -194,10 +225,10 @@
           evt.preventDefault();
           saveInterval(j.name, input, saveBtn, hint);
         });
-        actions.appendChild(jobForm);
+        details.appendChild(jobForm);
       }
 
-      row.appendChild(actions);
+      row.appendChild(details);
       els.jobs.appendChild(row);
     }
   }
@@ -220,6 +251,109 @@
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = 'Save'; }
     }
+  }
+
+  // --- templates ---
+  let currentTemplate = null;  // name of the template currently being edited
+
+  function closeTemplateEditor() {
+    if (currentTemplate) {
+      try { if (typeof Editor !== 'undefined') Editor.destroy(); } catch (_) {}
+    }
+    currentTemplate = null;
+    if (els.templateEditor) els.templateEditor.hidden = true;
+    if (els.templates) els.templates.hidden = false;
+  }
+
+  function renderTemplates(templates) {
+    const list = els.templates;
+    if (!list) return;
+    list.innerHTML = '';
+    if (!templates || !templates.length) {
+      list.appendChild(el('p', 'mgmt-empty', 'No templates found in the templates folder.'));
+      return;
+    }
+    for (const t of templates) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'recent-card mgmt-template-card';
+      card.setAttribute('aria-label', `Edit template ${t.label || t.name}`);
+
+      const thumb = el('span', 'recent-thumb', (t.label || t.name || '?').trim()[0].toUpperCase());
+      thumb.setAttribute('aria-hidden', 'true');
+
+      const meta = el('span', 'recent-meta');
+      meta.appendChild(el('span', 'recent-title', t.label || t.name));
+      meta.appendChild(el('span', 'recent-date', t.name));
+
+      card.appendChild(thumb);
+      card.appendChild(meta);
+      card.addEventListener('click', () => openTemplateEditor(t.name, t.label));
+      list.appendChild(card);
+    }
+  }
+
+  async function loadTemplates() {
+    try {
+      const res = await Api.management.listTemplates();
+      renderTemplates(res.templates || []);
+    } catch (err) {
+      showError('Failed to load templates: ' + err.message);
+    }
+  }
+
+  async function openTemplateEditor(name, label) {
+    try {
+      const res = await Api.management.getTemplate(name);
+      if (!res) throw new Error('template not found');
+      currentTemplate = name;
+      els.templates.hidden = true;
+      els.templateEditor.hidden = false;
+      els.templateTitle.textContent = res.label || res.name || name;
+      // Freshly mount the Toast editor (no images, no supplementary files).
+      Editor.init({
+        container: els.templateContainer,
+        docId: null,
+        allowImages: false,
+        onError: (msg) => showBanner(msg, 'warn'),
+      });
+      Editor.setReadOnly(false);
+      Editor.setValue(res.content || '');
+      els.templateSave.disabled = false;
+      els.templateSave.textContent = 'Save';
+    } catch (err) {
+      showError('Failed to open template: ' + err.message);
+      currentTemplate = null;
+      els.templates.hidden = false;
+      els.templateEditor.hidden = true;
+    }
+  }
+
+  async function saveTemplate() {
+    if (!currentTemplate) return;
+    const btn = els.templateSave;
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
+    try {
+      const content = Editor.getValue();
+      const res = await Api.management.saveTemplate(currentTemplate, content);
+      showBanner(`Template “${currentTemplate}” saved.`);
+      closeTemplateEditor();
+      await loadTemplates();
+    } catch (err) {
+      showError('Failed to save template: ' + err.message);
+      btn.disabled = false;
+      btn.textContent = 'Save';
+    }
+  }
+
+  if (els.templateSave) {
+    els.templateSave.addEventListener('click', saveTemplate);
+  }
+  if (els.templateCancel) {
+    els.templateCancel.addEventListener('click', () => {
+      closeTemplateEditor();
+    });
   }
 
   async function runJob(name, btn) {
@@ -251,7 +385,7 @@
     els.fields.mandatoryTags.value = Array.isArray(config.mandatoryTags) ? config.mandatoryTags.join(', ') : (config.mandatoryTags || '');
     els.fields.templateDir.value = config.templateDirectory || '';
     els.fields.rayomdPath.value = config.rayomdPath || '';
-    els.fields.maxSupplementary.value = config.maxSupplementaryBytes != null ? String(config.maxSupplementaryBytes) : '';
+    els.fields.maxSupplementary.value = config.maxSupplementaryMiB != null ? String(config.maxSupplementaryMiB) : '';
     els.fields.deletedRetention.value = config.deletedDocumentsRetentionDays != null ? String(config.deletedDocumentsRetentionDays) : '';
     loadTemplateOptions(config.defaultTemplate || '').catch(() => {});
     loadJobs(); // refresh the job list so any new descriptions appear (intervals are rendered inline per job)
@@ -319,7 +453,7 @@
       templateDirectory: els.fields.templateDir.value.trim(),
       defaultTemplate: els.fields.defaultTemplate.value.trim(),
       rayomdPath: els.fields.rayomdPath.value.trim(),
-      maxSupplementaryBytes: parseInt(els.fields.maxSupplementary.value, 10) || 0,
+      maxSupplementaryMiB: parseInt(els.fields.maxSupplementary.value, 10) || 0,
       deletedDocumentsRetentionDays: parseInt(els.fields.deletedRetention.value, 10) || 0,
     };
   }
@@ -359,6 +493,7 @@
     els.denied.hidden = true;
     els.content.hidden = false;
     loadJobs();
+    loadTemplates();
     loadConfig();
   }
 

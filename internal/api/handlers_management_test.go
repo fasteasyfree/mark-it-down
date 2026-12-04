@@ -69,13 +69,25 @@ func testManagementServer(t *testing.T) (*httptest.Server, string, *jobs.Runner,
 		{Username: "editor.alice", Role: "editor"},
 		{Username: "viewer.bob", Role: "viewer"},
 	}
+	templatesDir := filepath.Join(dir, "templates")
+	if err := os.MkdirAll(templatesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(templatesDir, "notes.md"), []byte("# Notes\n\nDraft template content.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tDir := new(AtomicString)
+	tDir.Set(templatesDir)
+
 	h := NewHandlers(Deps{
 		Library: lib, Meta: metaSvc, LockMgr: lm, Accounts: accounts,
+		TemplatesDir: tDir,
 		Mgmt: &MgmtDeps{
 			Runner:     runner,
 			Live:       live,
 			LockMgr:    lm,
 			ConfigPath: cfgPath,
+			TemplatesDir: tDir,
 		},
 	})
 	mux := http.NewServeMux()
@@ -271,5 +283,146 @@ func TestMgmtManualRunAsAdmin(t *testing.T) {
 	resp2.Body.Close()
 	if resp2.StatusCode != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", resp2.StatusCode)
+	}
+}
+
+func TestMgmtTemplatesList(t *testing.T) {
+	srv, _, _, _, _ := testManagementServer(t)
+	req, _ := http.NewRequest("GET", srv.URL+"/api/management/templates", nil)
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	var out struct {
+		Templates []map[string]any `json:"templates"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Templates) != 1 || out.Templates[0]["name"] != "notes.md" {
+		t.Fatalf("templates = %v", out.Templates)
+	}
+}
+
+func TestMgmtTemplateGetRequiresAdmin(t *testing.T) {
+	srv, _, _, _, _ := testManagementServer(t)
+	for _, user := range []string{"viewer.bob", "editor.alice"} {
+		req, _ := http.NewRequest("GET", srv.URL+"/api/management/templates/notes.md", nil)
+		req.Header.Set(auth.DevUserHeader, user)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("user %s: status = %d, want 403", user, resp.StatusCode)
+		}
+	}
+}
+
+func TestMgmtTemplateGetAndSave(t *testing.T) {
+	srv, _, _, _, _ := testManagementServer(t)
+
+	// read
+	req, _ := http.NewRequest("GET", srv.URL+"/api/management/templates/notes.md", nil)
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get: status = %d", resp.StatusCode)
+	}
+	var out struct {
+		Name    string `json:"name"`
+		Content string `json:"content"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if out.Content != "# Notes\n\nDraft template content.\n" {
+		t.Fatalf("content = %q", out.Content)
+	}
+
+	// save
+	req, _ = http.NewRequest("PUT", srv.URL+"/api/management/templates/notes.md", strings.NewReader(`{"content":"# Notes\n\nEdited.\n"}`))
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("save: status = %d", resp.StatusCode)
+	}
+
+	// verify the file on disk
+	// (locate it via the same Resolve path used by the handler)
+	// The test server reuses the handler's TemplatesDir; read back via GET.
+	req, _ = http.NewRequest("GET", srv.URL+"/api/management/templates/notes.md", nil)
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out2 struct {
+		Content string `json:"content"`
+	}
+	if err := json.NewDecoder(resp2.Body).Decode(&out2); err != nil {
+		t.Fatal(err)
+	}
+	resp2.Body.Close()
+	if out2.Content != "# Notes\n\nEdited.\n" {
+		t.Fatalf("after save: content = %q", out2.Content)
+	}
+}
+
+func TestMgmtTemplateSaveRejectsEmptyAndUnknown(t *testing.T) {
+	srv, _, _, _, _ := testManagementServer(t)
+	// empty content — 422
+	req, _ := http.NewRequest("PUT", srv.URL+"/api/management/templates/notes.md", strings.NewReader(`{"content":"  \n "}`))
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("empty save: status = %d, want 422", resp.StatusCode)
+	}
+
+	// unknown template — 404
+	req, _ = http.NewRequest("PUT", srv.URL+"/api/management/templates/missing.md", strings.NewReader(`{"content":"# x\n"}`))
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown save: status = %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestMgmtTemplatesRequiresAdminList(t *testing.T) {
+	srv, _, _, _, _ := testManagementServer(t)
+	req, _ := http.NewRequest("GET", srv.URL+"/api/management/templates", nil)
+	req.Header.Set(auth.DevUserHeader, "viewer.bob")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("viewer: status = %d, want 403", resp.StatusCode)
 	}
 }

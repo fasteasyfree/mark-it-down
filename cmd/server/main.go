@@ -107,7 +107,7 @@ func main() {
 	maxVersions := new(atomic.Int32)
 	maxVersions.Store(int32(cfg.MaxVersionsPerDocument))
 	maxSupplementary := new(atomic.Int64)
-	maxSupplementary.Store(cfg.MaxSupplementaryBytes)
+	maxSupplementary.Store(int64(cfg.MaxSupplementaryMiB) * 1024 * 1024)
 
 	// System tags + mandatory tags registry (loaded from the tags file at
 	// startup; refreshed live via the management page).
