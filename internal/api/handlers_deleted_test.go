@@ -12,6 +12,7 @@ import (
 
 	"github.com/mark-it-down/mark-it-down/internal/auth"
 	"github.com/mark-it-down/mark-it-down/internal/library"
+	"github.com/mark-it-down/mark-it-down/internal/metadata"
 )
 
 func createDoc(t *testing.T, srv *httptest.Server, id, title string) {
@@ -208,5 +209,68 @@ func TestScheduledPurgeUsesDeletionTime(t *testing.T) {
 	// must be parseable and recent
 	if _, err := time.Parse(time.RFC3339, meta["deletedAt"].(string)); err != nil {
 		t.Fatalf("deletedAt not parseable: %v", err)
+	}
+}
+
+// --- Round 2 review item 4: restore is not blocked by stale meta ---
+
+// A document whose tags violate the current policy must still restore with
+// its deletedAt marker cleared.
+func TestRestorePolicyViolatingMetaClearsMarker(t *testing.T) {
+	srv, lib, _ := newTestServerWithPolicy(t, "pre-approved", []string{"ok"})
+	// create with an open-ish path then trash: seed directly to control meta
+	seedDoc(t, srv, "stale-doc")
+	folder := docFolder(t, lib, "stale-doc")
+	// hand-craft policy-violating meta with a deletedAt marker
+	meta := map[string]any{
+		"title":     "Stale",
+		"slug":      "stale-doc",
+		"tags":      []string{"not-approved"},
+		"createdAt": "2026-12-01T00:00:00Z",
+		"updatedAt": "2026-12-01T00:00:00Z",
+		"createdBy": "editor.alice",
+		"updatedBy": "editor.alice",
+		"deletedAt": "2026-12-02T00:00:00Z",
+	}
+	data, _ := json.Marshal(meta)
+	os.WriteFile(filepath.Join(folder, "meta.json"), data, 0o644)
+	_ = folder
+
+	if code, _ := deleteAs(t, srv.URL+"/api/documents/stale-doc", "editor.alice"); code != http.StatusOK {
+		t.Fatalf("delete: %d", code)
+	}
+	code, out := postAs(t, srv.URL+"/api/documents/stale-doc/restore", "{}", "admin.cara")
+	if code != http.StatusOK {
+		t.Fatalf("restore: code=%d out=%v, want 200", code, out)
+	}
+	// live document, marker cleared
+	folder2 := docFolder(t, lib, "stale-doc")
+	m, err := metadata.LoadTolerant(folder2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.DeletedAt != nil {
+		t.Fatalf("deletedAt still set after restore: %v", m.DeletedAt)
+	}
+}
+
+// A document with corrupt meta still restores (move happens; purge falls
+// back to mtime).
+func TestRestoreCorruptMetaStillRestores(t *testing.T) {
+	srv, lib, _ := newTestServer(t)
+	seedDoc(t, srv, "corrupt-restore")
+	if code, _ := deleteAs(t, srv.URL+"/api/documents/corrupt-restore", "editor.alice"); code != http.StatusOK {
+		t.Fatalf("delete: %d", code)
+	}
+	// corrupt the meta in the trash
+	trash := filepath.Join(lib.Root, "__DELETED__", library.ShardFor("corrupt-restore"), "corrupt-restore")
+	os.WriteFile(filepath.Join(trash, "meta.json"), []byte("garbage"), 0o644)
+
+	code, _ := postAs(t, srv.URL+"/api/documents/corrupt-restore/restore", "{}", "admin.cara")
+	if code != http.StatusOK {
+		t.Fatalf("restore with corrupt meta: code=%d, want 200", code)
+	}
+	if _, err := library.ResolveExisting(lib.Root, "corrupt-restore"); err != nil {
+		t.Fatalf("document not back in the library: %v", err)
 	}
 }

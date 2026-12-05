@@ -164,3 +164,32 @@ func TestValidateOnStartup(t *testing.T) {
 		t.Fatal("expected expired lock to be dropped")
 	}
 }
+
+// Round 2 review item 7: Current must hand out a copy — readers must not
+// race with renewals. Run under -race.
+func TestCurrentCopyNoRace(t *testing.T) {
+	m := New(time.Hour, 0)
+	m.Acquire("doc-r", "alice")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 2000; i++ {
+			m.Acquire("doc-r", "alice") // renews in place
+		}
+	}()
+	for i := 0; i < 2000; i++ {
+		l := m.Current("doc-r")
+		if l == nil {
+			t.Fatal("nil lock")
+		}
+		_ = l.LockedBy
+		_ = l.LockExpiresAt
+	}
+	<-done
+	// the returned lock is a copy: mutating it must not affect the store
+	l := m.Current("doc-r")
+	l.LockedBy = "mallory"
+	if m.Current("doc-r").LockedBy != "alice" {
+		t.Fatal("Current leaked the internal lock pointer")
+	}
+}

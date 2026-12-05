@@ -37,16 +37,15 @@ func (h *Handlers) handleLock(w http.ResponseWriter, r *http.Request, id string,
 	}
 	folder, err := library.ResolveExisting(h.Library.Root, id)
 	if err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	m := lockManager(h)
-	actor := actorFromRequest(r) // auth middleware injects; "api" in skeleton phases
 
 	switch action {
 	case "acquire":
-		if roleFromRequest(r) == auth.RoleViewer {
-			writeError(w, http.StatusForbidden, "viewers cannot check out documents")
+		actor, ok := h.requireActor(w, r, auth.RoleEditor)
+		if !ok {
 			return
 		}
 		lock, err := m.Acquire(id, actor)
@@ -64,10 +63,18 @@ func (h *Handlers) handleLock(w http.ResponseWriter, r *http.Request, id string,
 		expiries := lock.LockExpiresAt
 		meta.LockExpiresAt = &expiries
 		meta.ApplyUpdated(actor)
-		meta.Save(folder)
+		if err := meta.Save(folder); err != nil {
+			// The in-memory lock is authoritative until restart; make the
+			// persistence failure visible rather than silent.
+			h.logAction(r, "WARNING: checkout of %s acquired but not persisted: %v", id, err)
+		}
 		h.logAction(r, "checkout acquired: %s (expires %s)", id, lock.LockExpiresAt.Format(time.RFC3339))
 		writeJSON(w, http.StatusOK, map[string]any{"lockedBy": lock.LockedBy, "expiresAt": lock.LockExpiresAt})
 	case "release":
+		actor, ok := h.requireActor(w, r, auth.RoleEditor)
+		if !ok {
+			return
+		}
 		released, err := m.Release(id, actor)
 		if err != nil {
 			writeError(w, http.StatusForbidden, err.Error())
@@ -83,13 +90,15 @@ func (h *Handlers) handleLock(w http.ResponseWriter, r *http.Request, id string,
 			meta.LockedAt = nil
 			meta.LockExpiresAt = nil
 			meta.ApplyUpdated(actor)
-			meta.Save(folder)
+			if err := meta.Save(folder); err != nil {
+				h.logAction(r, "WARNING: checkout of %s released but not persisted: %v", id, err)
+			}
 		}
 		h.logAction(r, "checkout released: %s (was held by %s)", id, released.LockedBy)
 		writeJSON(w, http.StatusOK, map[string]any{"released": true, "lockedBy": released.LockedBy})
 	case "force":
-		if roleFromRequest(r) != auth.RoleAdmin {
-			writeError(w, http.StatusForbidden, "force unlock requires the admin role")
+		actor, ok := h.requireActor(w, r, auth.RoleAdmin)
+		if !ok {
 			return
 		}
 		released, err := m.ForceRelease(id)
@@ -104,15 +113,33 @@ func (h *Handlers) handleLock(w http.ResponseWriter, r *http.Request, id string,
 			meta.LockedAt = nil
 			meta.LockExpiresAt = nil
 			meta.ApplyUpdated(actor)
-			meta.Save(folder)
+			if err := meta.Save(folder); err != nil {
+				h.logAction(r, "WARNING: force-unlock of %s not persisted: %v", id, err)
+			}
 		}
 		h.logAction(r, "checkout force-unlocked (admin): %s", id)
 		writeJSON(w, http.StatusOK, map[string]any{"released": released != nil, "forced": true})
 	case "confirm":
+		actor, ok := h.requireActor(w, r, auth.RoleEditor)
+		if !ok {
+			return
+		}
 		lock, err := m.Confirm(id, actor)
 		if err != nil {
 			writeError(w, http.StatusForbidden, err.Error())
 			return
+		}
+		// Persist the renewed expiry so a restart does not lose the
+		// extension (meta.json is the persisted source of truth).
+		if meta, merr := metadata.LoadTolerant(folder); merr == nil && meta != nil {
+			meta.LockedBy = lock.LockedBy
+			lockAt := lock.LockedAt
+			meta.LockedAt = &lockAt
+			expiries := lock.LockExpiresAt
+			meta.LockExpiresAt = &expiries
+			if err := meta.Save(folder); err != nil {
+				h.logAction(r, "WARNING: confirm of %s not persisted: %v", id, err)
+			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"expiresAt": lock.LockExpiresAt})
 	}
@@ -129,7 +156,7 @@ func (h *Handlers) handleImages(w http.ResponseWriter, r *http.Request, id strin
 	}
 	folder, err := library.ResolveExisting(h.Library.Root, id)
 	if err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	imagesDir := filepath.Join(folder, "images")

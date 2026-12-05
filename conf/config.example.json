@@ -1,14 +1,8 @@
 {
   "libraryFolder": "E:\\Library",
-  "cacheDb": "data/cache.db",
   "webRoot": "web",
   "listenAddr": "127.0.0.1:8080",
   "authMode": "dev",
-  "expectedGroups": {
-    "MarkItDown\\Admins": "admin",
-    "MarkItDown\\Editors": "editor",
-    "MarkItDown\\Viewers": "viewer"
-  },
   "devTestAccounts": [
     {
       "username": "editor.alice",
@@ -38,8 +32,6 @@
     "scanner": 300,
     "lockReaper": 60,
     "tempSweeper": 600,
-    "reconciler": 300,
-    "cacheRebuilder": 0,
     "logPurging": 86400,
     "deletedPurge": 86400,
     "linkCleanup": 3600
@@ -57,14 +49,12 @@
   "mandatoryTags": [],
   "deletedDocumentsRetentionDays": 30,
   "jobDescriptions": {
-    "scanner": "Walks the library and refreshes document health and shard state.",
+    "scanner": "Walks the library and prunes empty shard folders.",
     "lockReaper": "Releases expired checkouts and clears their persisted lock state.",
     "tempSweeper": "Removes temporary-version files older than the max temp age.",
-    "reconciler": "Reconciles on-disk document state with the cache (or the database, if enabled).",
-    "cacheRebuilder": "Rebuilds the cache from the filesystem.",
     "logPurging": "Deletes log files older than the configured retention window.",
     "deletedPurge": "Deletes documents that have been in the trash folder longer than the configured retention window.",
-    "importer": "Imports markdown files from the import folder into the library.",
+    "importer": "Imports documents from the import folder into the library.",
     "linkCleanup": "Deletes images and supplementary files no longer referenced by links (any markdown version, current or historical)."
   },
   "maxSupplementaryMiB": 25

@@ -52,7 +52,6 @@
     lockReaper: 'Lock reaper',
     tempSweeper: 'Temp sweeper',
     linkCleanup: 'Link cleanup',
-    reconciler: 'Reconciler',
     logPurging: 'Log purging',
     importer: 'Document importer',
     deletedPurge: 'Deleted-document purge',
@@ -65,7 +64,6 @@
     lockReaper: 'Releases expired checkouts and clears their persisted lock state.',
     tempSweeper: 'Removes temporary-version files older than the max temp age.',
     linkCleanup: 'Deletes images and supplementary files no longer referenced by links (any markdown version, current or historical).',
-    reconciler: 'Reconciles on-disk document state with the cache (or the database, if enabled).',
     logPurging: 'Deletes log files older than the configured retention window.',
     importer: 'Imports markdown files from the import folder into the library.',
     deletedPurge: 'Deletes documents that have been in the trash folder longer than the configured retention window.',
@@ -73,7 +71,7 @@
 
   // jobs with an inline interval editor in the job list (the importer job's
   // interval is configured through the Configuration form instead)
-  const EDITABLE_INTERVALS = ['scanner', 'lockReaper', 'tempSweeper', 'linkCleanup', 'reconciler', 'logPurging', 'deletedPurge'];
+  const EDITABLE_INTERVALS = ['scanner', 'lockReaper', 'tempSweeper', 'linkCleanup', 'logPurging', 'deletedPurge'];
 
   let editing = false;
   let stateConfig = null;

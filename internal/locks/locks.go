@@ -152,11 +152,19 @@ func (m *Manager) Reaper() []string {
 	return released
 }
 
-// Current returns the in-memory lock for a document, or nil.
+// Current returns a COPY of the in-memory lock for a document, or nil.
+// Copying matters: callers read the result without the manager mutex while
+// Acquire/Confirm mutate the stored lock — handing out the pointer would be
+// a data race.
 func (m *Manager) Current(docID string) *Lock {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.inMemory[docID]
+	lock, ok := m.inMemory[docID]
+	if !ok {
+		return nil
+	}
+	cp := *lock
+	return &cp
 }
 
 // ValidateOnStartup reconciles a persisted lock (from meta.json) into

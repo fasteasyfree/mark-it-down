@@ -50,7 +50,6 @@ type JobIntervals struct {
 	TempSweeper    int `json:"tempSweeper"`
 	ImageCleanup   int `json:"imageCleanup"` // legacy key — kept for backwards compatibility (renamed to linkCleanup)
 	LinkCleanup    int `json:"linkCleanup"`
-	Reconciler     int `json:"reconciler"`
 	CacheRebuilder int `json:"cacheRebuilder"`
 	LogPurging     int `json:"logPurging"`
 	DeletedPurge   int `json:"deletedPurge"`
@@ -288,9 +287,10 @@ func (c *Config) validate() error {
 
 	switch c.AuthMode {
 	case AuthModeIIS:
-		if len(c.ExpectedGroups) == 0 {
-			return &ValidationError{Field: "expectedGroups", Err: fmt.Errorf("required in iis mode")}
-		}
+		// IIS claim injection is not implemented (see internal/auth); starting
+		// in this mode would run a half-unauthenticated server. Refuse until
+		// it exists.
+		return &ValidationError{Field: "authMode", Err: fmt.Errorf("authMode 'iis' is not implemented yet — use 'dev' (spec §9)")}
 	case AuthModeDev:
 		if len(c.DevTestAccounts) == 0 {
 			return &ValidationError{Field: "devTestAccounts", Err: fmt.Errorf("required in dev mode")}
@@ -333,7 +333,6 @@ func (c *Config) validate() error {
 
 	if c.JobIntervals.Scanner < 0 || c.JobIntervals.LockReaper < 0 ||
 		c.JobIntervals.TempSweeper < 0 || c.JobIntervals.LinkCleanup < 0 ||
-		c.JobIntervals.Reconciler < 0 ||
 		c.JobIntervals.LogPurging < 0 || c.JobIntervals.DeletedPurge < 0 {
 		return &ValidationError{Field: "jobIntervalsSeconds", Err: fmt.Errorf("values must be >= 0")}
 	}

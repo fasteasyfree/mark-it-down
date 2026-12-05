@@ -21,7 +21,7 @@ func (h *Handlers) handleSupplementary(w http.ResponseWriter, r *http.Request, i
 	}
 	folder, err := library.ResolveExisting(h.Library.Root, id)
 	if err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	supDir := filepath.Join(folder, "supplementary")
@@ -73,7 +73,7 @@ func (h *Handlers) handleSupplementary(w http.ResponseWriter, r *http.Request, i
 			name := parts[3]
 			raw, err := supplementary.ReadFile(supDir, name)
 			if err != nil {
-				writeError(w, statusFor(err), err.Error())
+				writeError(w, statusForErr(err), err.Error())
 				return
 			}
 			w.Header().Set("Content-Type", contentType(filepath.Join(supDir, name)))

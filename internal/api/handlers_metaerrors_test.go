@@ -5,8 +5,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/mark-it-down/mark-it-down/internal/auth"
 	"github.com/mark-it-down/mark-it-down/internal/library"
 )
 
@@ -85,7 +87,7 @@ func TestCommitCorruptMetaNoWrite(t *testing.T) {
 	folder := docFolder(t, lib, "corrupt-put")
 	os.WriteFile(filepath.Join(folder, "meta.json"), []byte("garbage"), 0o644)
 
-	code, out := putAs(t, srv.URL+"/api/documents/corrupt-put", `{"content":"# changed"}`, "editor.alice")
+	code, out := putAs(t, srv.URL+"/api/documents/corrupt-put", `{"content":"# changed","comment":"c"}`, "editor.alice")
 	if code != http.StatusInternalServerError {
 		t.Fatalf("corrupt meta PUT: code=%d out=%v, want 500", code, out)
 	}
@@ -107,7 +109,7 @@ func TestCommitValidationRejectsBeforeWrite(t *testing.T) {
 	seedDoc(t, srv, "order-doc")
 	folder := docFolder(t, lib, "order-doc")
 
-	code, out := putAs(t, srv.URL+"/api/documents/order-doc", `{"content":"# new","tags":["not-approved"]}`, "editor.alice")
+	code, out := putAs(t, srv.URL+"/api/documents/order-doc", `{"content":"# new","tags":["not-approved"],"comment":"c"}`, "editor.alice")
 	if code != http.StatusUnprocessableEntity {
 		t.Fatalf("disallowed tags commit: code=%d out=%v, want 422", code, out)
 	}
@@ -139,5 +141,139 @@ func TestPatchCorruptMeta(t *testing.T) {
 	data, _ := os.ReadFile(metaPath)
 	if string(data) != "{{{" {
 		t.Fatalf("meta.json clobbered by failed PATCH: %q", data)
+	}
+}
+
+// --- Round 2 review item 1: commit validation precedes all writes ---
+
+// A title-only PUT (no content) must be rejected and must NOT wipe
+// current.md.
+func TestCommitTitleOnlyRejectsNoWipe(t *testing.T) {
+	srv, lib, _ := newTestServer(t)
+	seedDoc(t, srv, "title-only")
+	folder := docFolder(t, lib, "title-only")
+
+	code, out := putAs(t, srv.URL+"/api/documents/title-only", `{"title":"renamed","comment":"c"}`, "editor.alice")
+	if code != http.StatusUnprocessableEntity {
+		t.Fatalf("title-only PUT: code=%d out=%v, want 422", code, out)
+	}
+	body, _ := os.ReadFile(filepath.Join(folder, "current.md"))
+	if string(body) != "x" {
+		t.Fatalf("current.md was wiped by a title-only PUT: %q", body)
+	}
+	if after := historyEntries(t, srv, "title-only"); after != 0 {
+		t.Fatalf("history grew: %d entries", after)
+	}
+}
+
+// A commit without a comment must be rejected before any write.
+func TestCommitNoCommentRejectsBeforeWrite(t *testing.T) {
+	srv, lib, _ := newTestServer(t)
+	seedDoc(t, srv, "nocomment")
+	folder := docFolder(t, lib, "nocomment")
+
+	code, _ := putAs(t, srv.URL+"/api/documents/nocomment", `{"content":"# new"}`, "editor.alice")
+	if code != http.StatusUnprocessableEntity {
+		t.Fatalf("comment-less commit: code=%d, want 422", code)
+	}
+	body, _ := os.ReadFile(filepath.Join(folder, "current.md"))
+	if string(body) != "x" {
+		t.Fatalf("current.md changed despite rejection: %q", body)
+	}
+}
+
+// An explicit empty content WITH a comment is a legal (if odd) commit.
+func TestCommitEmptyContentWithCommentAllowed(t *testing.T) {
+	srv, lib, _ := newTestServer(t)
+	seedDoc(t, srv, "empty-commit")
+	folder := docFolder(t, lib, "empty-commit")
+
+	code, _ := putAs(t, srv.URL+"/api/documents/empty-commit", `{"content":"","comment":"clearing"}`, "editor.alice")
+	if code != http.StatusOK {
+		t.Fatalf("empty commit: code=%d, want 200", code)
+	}
+	body, _ := os.ReadFile(filepath.Join(folder, "current.md"))
+	if string(body) != "" {
+		t.Fatalf("current.md = %q, want empty", body)
+	}
+}
+
+// --- Round 2 review item 2: malformed temp JSON must not wipe scratch ---
+
+func TestTempMalformedJSONRejected(t *testing.T) {
+	srv, lib, _ := newTestServer(t)
+	seedDoc(t, srv, "temp-bad")
+	folder := docFolder(t, lib, "temp-bad")
+
+	// seed a scratch via the normal path
+	if code, _ := putAs(t, srv.URL+"/api/documents/temp-bad/temp", `{"content":"precious scratch"}`, "editor.alice"); code != http.StatusOK {
+		t.Fatalf("seed temp: %d", code)
+	}
+	// truncated JSON
+	req, _ := http.NewRequest(http.MethodPut, srv.URL+"/api/documents/temp-bad/temp", strings.NewReader(`{"content":`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.DevUserHeader, "editor.alice")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("malformed temp PUT: code=%d, want 400", resp.StatusCode)
+	}
+	got, _ := os.ReadFile(filepath.Join(folder, "temp"))
+	entries, _ := os.ReadDir(filepath.Join(folder, "temp"))
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), "-temp.md") {
+			data, _ := os.ReadFile(filepath.Join(folder, "temp", e.Name()))
+			got = data
+		}
+	}
+	if string(got) != "precious scratch" {
+		t.Fatalf("scratch was wiped: %q", got)
+	}
+}
+
+// A genuinely empty body remains tolerated (scratch cleared).
+func TestTempEmptyBodyTolerated(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	seedDoc(t, srv, "temp-empty")
+	req, _ := http.NewRequest(http.MethodPut, srv.URL+"/api/documents/temp-empty/temp", strings.NewReader(""))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.DevUserHeader, "editor.alice")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("empty temp PUT: code=%d, want 200", resp.StatusCode)
+	}
+}
+
+// Round 2 review item 18: tag suggestions must include tags from documents
+// whose meta predates the current policy (tolerant load on the read path).
+func TestExistingTagsTolerantOfPolicyViolations(t *testing.T) {
+	srv, lib, _ := newTestServerWithPolicy(t, "pre-approved", []string{"ok"})
+	seedDoc(t, srv, "tags-doc")
+	folder := docFolder(t, lib, "tags-doc")
+	os.WriteFile(filepath.Join(folder, "meta.json"), []byte(`{
+  "title": "Stale Tags", "slug": "tags-doc", "tags": ["legacy-only"],
+  "createdAt": "2026-12-01T00:00:00Z", "updatedAt": "2026-12-01T00:00:00Z",
+  "createdBy": "editor.alice", "updatedBy": "editor.alice"
+}`), 0o644)
+
+	code, out := getAs(t, srv.URL+"/api/tags", "admin.cara")
+	if code != 200 {
+		t.Fatalf("tags: code=%d", code)
+	}
+	found := false
+	for _, tag := range out["existingTags"].([]any) {
+		if tag == "legacy-only" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("legacy-only tag missing from suggestions: %v", out["existingTags"])
 	}
 }

@@ -2,8 +2,10 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -581,7 +583,7 @@ func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := h.Library.Create(body.ID, body.Content)
 	if err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	// Persist meta.json
@@ -644,7 +646,7 @@ func (h *Handlers) getDocument(w http.ResponseWriter, r *http.Request, id string
 	}
 	content, err := os.ReadFile(filepath.Join(folder, "current.md"))
 	if err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	// Tolerant load: a document must still render when its tags predate a
@@ -717,7 +719,7 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 		return
 	}
 	var body struct {
-		Content string   `json:"content"`
+		Content *string  `json:"content"`
 		Comment string   `json:"comment"` // required for commit (spec §5.1)
 		Title   string   `json:"title"`
 		Tags    []string `json:"tags"`
@@ -733,12 +735,25 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 	}
 	folder, err := library.ResolveExisting(h.Library.Root, id)
 	if err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	if !h.lockConflict(w, id, actor) {
 		return
 	}
+	// Validate commit inputs BEFORE writing anything: a PUT is a version
+	// commit, so a comment is mandatory and the content must be supplied
+	// explicitly (metadata-only edits go through PATCH). A title-only PUT
+	// must never wipe current.md.
+	if strings.TrimSpace(body.Comment) == "" {
+		writeError(w, http.StatusUnprocessableEntity, "change comment required for a commit")
+		return
+	}
+	if body.Content == nil {
+		writeError(w, http.StatusUnprocessableEntity, "content required (use PATCH for metadata-only edits)")
+		return
+	}
+	content := *body.Content
 	// Load and validate the metadata BEFORE writing anything: a rejected
 	// commit must not leave current.md or a history snapshot changed.
 	meta, err := metadata.LoadTolerant(folder)
@@ -761,11 +776,11 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 		return
 	}
 	// Commit: write current.md + version record.
-	if _, err := h.Library.Update(id, body.Content); err != nil {
-		writeError(w, statusFor(err), err.Error())
+	if _, err := h.Library.Update(id, content); err != nil {
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
-	ts, err := versioning.Commit(filepath.Join(folder, "history"), id, body.Content, actor, body.Comment)
+	ts, err := versioning.Commit(filepath.Join(folder, "history"), id, content, actor, body.Comment)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -782,6 +797,9 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 	// Persist metadata
 	meta.ApplyUpdated(actor)
 	if err := meta.Save(folder); err != nil {
+		// The version is committed (the snapshot record carries the truth);
+		// only the attribution/timestamp sidecar is stale. Make it visible.
+		h.logAction(r, "WARNING: commit %s succeeded but meta save failed: %v", id, err)
 		writeError(w, http.StatusInternalServerError, "failed to save meta: "+err.Error())
 		return
 	}
@@ -817,7 +835,7 @@ func (h *Handlers) updateMeta(w http.ResponseWriter, r *http.Request, id string)
 	}
 	folder, err := library.ResolveExisting(h.Library.Root, id)
 	if err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	meta, err := metadata.LoadTolerant(folder)
@@ -872,7 +890,7 @@ func (h *Handlers) deleteDocument(w http.ResponseWriter, r *http.Request, id str
 		return
 	}
 	if _, err := library.ResolveExisting(h.Library.Root, id); err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	// Release any in-memory lock, then move the document to the trash.
@@ -880,7 +898,7 @@ func (h *Handlers) deleteDocument(w http.ResponseWriter, r *http.Request, id str
 		h.Deps.LockMgr.ForceRelease(id)
 	}
 	if _, err := h.Library.MoveToTrash(id); err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	// Stamp the deletion time best-effort: a corrupt or missing meta.json
@@ -918,18 +936,22 @@ func (h *Handlers) restoreDocument(w http.ResponseWriter, r *http.Request, id st
 		writeError(w, http.StatusNotFound, fmt.Sprintf("document %q not found in trash", id))
 		return
 	}
-	// Clear the deletion marker before the move.
-	meta, err := metadata.Load(folder, h.Meta.PreApprovedTags, h.Meta.TagsPolicy)
-	if err == nil && meta != nil {
+	// Clear the deletion marker before the move. Tolerant load: a restore
+	// must never be blocked (or silently skip the marker clear) by a
+	// policy-violating or otherwise stale meta.json — leaving deletedAt set
+	// would let the purge job destroy a restored document.
+	meta, err := metadata.LoadTolerant(folder)
+	if err != nil {
+		h.logAction(r, "WARNING: restoring %s with unreadable metadata (%v) — deletedAt marker not cleared; purge falls back to folder mtime", id, err)
+	} else if meta != nil {
 		meta.DeletedAt = nil
 		meta.ApplyUpdated(actorFromRequest(r))
 		if err := meta.Save(folder); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
+			h.logAction(r, "WARNING: restored %s but failed to clear the deletedAt marker: %v", id, err)
 		}
 	}
 	if _, err := h.Library.RestoreFromTrash(id); err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	h.logAction(r, "document restored from trash: %s", id)
@@ -950,7 +972,7 @@ func (h *Handlers) permanentDeleteDocument(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if _, err := h.Library.PurgeDeleted(id); err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	h.logAction(r, "document permanently deleted: %s", id)
@@ -965,7 +987,7 @@ func (h *Handlers) listHistory(w http.ResponseWriter, r *http.Request, id string
 	}
 	folder, err := library.ResolveExisting(h.Library.Root, id)
 	if err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	snaps, err := versioning.Snapshots(filepath.Join(folder, "history"))
@@ -994,7 +1016,7 @@ func (h *Handlers) getVersion(w http.ResponseWriter, r *http.Request, id, ts str
 	}
 	folder, err := library.ResolveExisting(h.Library.Root, id)
 	if err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	content, err := versioning.ReadSnapshot(filepath.Join(folder, "history"), ts)
@@ -1021,7 +1043,7 @@ func (h *Handlers) restoreVersion(w http.ResponseWriter, r *http.Request, id, ts
 	}
 	folder, err := library.ResolveExisting(h.Library.Root, id)
 	if err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	if !h.lockConflict(w, id, actor) {
@@ -1034,7 +1056,7 @@ func (h *Handlers) restoreVersion(w http.ResponseWriter, r *http.Request, id, ts
 	currentPath := filepath.Join(folder, "current.md")
 	newTs, err := versioning.Restore(filepath.Join(folder, "history"), currentPath, ts, actor, comment)
 	if err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	h.logAction(r, "document version restored: %s (from %s)", id, ts)
@@ -1089,12 +1111,12 @@ func (h *Handlers) handleDownload(w http.ResponseWriter, r *http.Request, id str
 	}
 	folder, err := library.ResolveExisting(h.Library.Root, id)
 	if err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	content, err := h.Library.Read(id)
 	if err != nil {
-		writeError(w, statusFor(err), err.Error())
+		writeError(w, statusForErr(err), err.Error())
 		return
 	}
 	meta, _ := metadata.LoadTolerant(folder)
@@ -1131,7 +1153,7 @@ func (h *Handlers) handleDownload(w http.ResponseWriter, r *http.Request, id str
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	w.Header().Set("Content-Disposition", contentDisposition(filename))
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
@@ -1191,20 +1213,24 @@ func (h *Handlers) handleTemp(w http.ResponseWriter, r *http.Request, id string,
 		if !h.lockConflict(w, id, actor) {
 			return
 		}
-		var body struct {
-			Content string `json:"content"`
+		var content string
+		// A genuinely empty body is tolerated (nothing sent yet); malformed
+		// JSON must NOT be silently treated as empty content — that would
+		// wipe the scratch file on a truncated request.
+		if err := decodeTempBody(r, &content); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+			return
 		}
-		json.NewDecoder(r.Body).Decode(&body) // empty body tolerated
 		// Temp scratch is bounded by the document's committed size plus head-
 		// room for in-progress edits: current.md size + 10 MiB, hard cap 25 MiB.
-		if cap := tempSizeCap(h.Library.Root, id); int64(len(body.Content)) > cap {
+		if cap := tempSizeCap(h.Library.Root, id); int64(len(content)) > cap {
 			writeError(w, http.StatusRequestEntityTooLarge,
 				fmt.Sprintf("temp content exceeds the %d byte limit for this document", cap))
 			return
 		}
-		name, err := library.WriteTemp(h.Library.Root, id, body.Content, actor)
+		name, err := library.WriteTemp(h.Library.Root, id, content, actor)
 		if err != nil {
-			writeError(w, statusFor(err), err.Error())
+			writeError(w, statusForErr(err), err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"temp": name})
@@ -1217,7 +1243,7 @@ func (h *Handlers) handleTemp(w http.ResponseWriter, r *http.Request, id string,
 			return
 		}
 		if err := library.PurgeTemp(h.Library.Root, id); err != nil {
-			writeError(w, statusFor(err), err.Error())
+			writeError(w, statusForErr(err), err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"purged": true})
@@ -1225,11 +1251,11 @@ func (h *Handlers) handleTemp(w http.ResponseWriter, r *http.Request, id string,
 		if len(parts) >= 4 && parts[3] == "download" {
 			content, err := library.ReadTemp(h.Library.Root, id)
 			if err != nil {
-				writeError(w, statusFor(err), err.Error())
+				writeError(w, statusForErr(err), err.Error())
 				return
 			}
 			w.Header().Set("Content-Type", "text/markdown")
-			w.Header().Set("Content-Disposition", "attachment; filename=\"temp-"+id+".md\"")
+			w.Header().Set("Content-Disposition", contentDisposition("temp-"+id+".md"))
 			w.Header().Set("Content-Length", strconv.Itoa(len(content)))
 			w.WriteHeader(http.StatusOK)
 			w.Write([]byte(content))
@@ -1238,11 +1264,64 @@ func (h *Handlers) handleTemp(w http.ResponseWriter, r *http.Request, id string,
 		// default: return scratch content
 		content, err := library.ReadTemp(h.Library.Root, id)
 		if err != nil {
-			writeError(w, statusFor(err), err.Error())
+			writeError(w, statusForErr(err), err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"content": content})
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
+}
+
+// decodeTempBody decodes a temp-scratch PUT/POST body. A truly empty body
+// (nothing sent) is tolerated and leaves content empty; any non-empty body
+// must be valid JSON — a truncated request must never be mistaken for
+// "clear the scratch".
+func decodeTempBody(r *http.Request, content *string) error {
+	data, err := io.ReadAll(io.LimitReader(r.Body, maxTempBodyRead))
+	if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil
+	}
+	var body struct {
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(data, &body); err != nil {
+		return err
+	}
+	*content = body.Content
+	return nil
+}
+
+// maxTempBodyRead bounds the raw temp body read; anything larger is
+// rejected by the size-cap check downstream. The hard cap is 25 MiB plus
+// JSON escaping headroom.
+const maxTempBodyRead = 32 << 20
+
+// contentDisposition builds an attachment Content-Disposition header per
+// RFC 6266/5987: an ASCII fallback filename plus a UTF-8 encoded filename*
+// so non-ASCII names (e.g. CJK titles) survive the browser download.
+func contentDisposition(filename string) string {
+	ascii := make([]rune, 0, len(filename))
+	for _, r := range filename {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '_' {
+			ascii = append(ascii, r)
+		} else {
+			ascii = append(ascii, '_')
+		}
+	}
+	fallback := strings.Trim(string(ascii), "._")
+	if fallback == "" {
+		fallback = "download"
+	}
+	// Avoid a leading dot (hidden file in some shells).
+	fallback = strings.TrimLeft(fallback, ".")
+	if fallback == "" {
+		fallback = "download"
+	}
+	encoded := url.PathEscape(filename)
+	encoded = strings.ReplaceAll(encoded, "!", "%21")
+	return fmt.Sprintf("attachment; filename=%q; filename*=UTF-8''%s", fallback, encoded)
 }

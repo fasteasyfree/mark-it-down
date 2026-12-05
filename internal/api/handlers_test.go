@@ -315,3 +315,16 @@ func TestLockAcquireViewerForbidden(t *testing.T) {
 		t.Fatalf("editor acquire: code=%d out=%v", code, out)
 	}
 }
+
+// Round 2 review item 9: domain errors carry their status — creating over
+// an existing document is a 409 conflict, not a 500.
+func TestCreateExistingConflict(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	if code, _ := postAs(t, srv.URL+"/api/documents", `{"id":"dup-doc","title":"One","content":"x"}`, "editor.alice"); code != http.StatusCreated {
+		t.Fatalf("first create: %d", code)
+	}
+	code, out := postAs(t, srv.URL+"/api/documents", `{"id":"dup-doc","title":"Two","content":"y"}`, "editor.alice")
+	if code != http.StatusConflict {
+		t.Fatalf("duplicate create: code=%d out=%v, want 409", code, out)
+	}
+}

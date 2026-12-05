@@ -3,9 +3,9 @@
 package search
 
 import (
-	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // Doc is the view of a document used for search.
@@ -73,18 +73,77 @@ func MatchesFilters(d Doc, f Filters) bool {
 	return true
 }
 
-var tokenRe = regexp.MustCompile(`[^a-z0-9]+`)
+// isCJK reports whether r is in a CJK ideograph or kana range (the ranges
+// where whole-word tokenisation does not apply — see bigram matching below).
+func isCJK(r rune) bool {
+	return (r >= 0x4E00 && r <= 0x9FFF) || // CJK unified ideographs
+		(r >= 0x3400 && r <= 0x4DBF) || // extension A
+		(r >= 0x3040 && r <= 0x30FF) // hiragana + katakana
+}
 
-// tokens splits a string into lowercase search tokens.
-func tokens(s string) []string {
-	s = strings.ToLower(s)
-	parts := tokenRe.Split(s, -1)
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if p == "" {
+// isWordRune reports whether r participates in Latin-style word tokens.
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// segments splits lowercase text into runs of letters/digits (Unicode
+// aware — the old ASCII-only regex stripped every non-Latin character).
+func segments(s string) []string {
+	var out []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
+			cur.Reset()
+		}
+	}
+	for _, r := range s {
+		if isWordRune(r) {
+			cur.WriteRune(r)
 			continue
 		}
-		out = append(out, p)
+		flush()
+	}
+	flush()
+	return out
+}
+
+// tokens splits a string into lowercase search tokens. Latin/digit runs
+// become whole tokens; CJK runs become character bigrams (plus single
+// characters for one-char runs) so CJK text is searchable.
+func tokens(s string) []string {
+	s = strings.ToLower(s)
+	out := []string{}
+	for _, seg := range segments(s) {
+		// split the segment into alternating CJK / non-CJK runs
+		var run []rune
+		inCJK := isCJK([]rune(seg)[0]) // segment is never empty
+		flush := func() {
+			if len(run) == 0 {
+				return
+			}
+			if inCJK {
+				if len(run) == 1 {
+					out = append(out, string(run))
+				} else {
+					for i := 0; i+1 < len(run); i++ {
+						out = append(out, string(run[i:i+2]))
+					}
+				}
+			} else {
+				out = append(out, string(run))
+			}
+			run = run[:0]
+		}
+		for _, r := range seg {
+			c := isCJK(r)
+			if run != nil && c != inCJK {
+				flush()
+				inCJK = c
+			}
+			run = append(run, r)
+		}
+		flush()
 	}
 	return out
 }
@@ -142,6 +201,13 @@ func tokenTokensSet(s string) map[string]bool {
 	out := map[string]bool{}
 	for _, tok := range tokens(s) {
 		out[tok] = true
+	}
+	// Also index single CJK characters so one-character queries match
+	// (a lone char produces no bigram of its own).
+	for _, r := range strings.ToLower(s) {
+		if isCJK(r) {
+			out[string(r)] = true
+		}
 	}
 	return out
 }

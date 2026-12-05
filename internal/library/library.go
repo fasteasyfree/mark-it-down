@@ -154,10 +154,11 @@ func (l *Library) List() ([]string, error) {
 	return out, nil
 }
 
-func looksLikeShard(name string) bool {
-	// Two runes — not bytes — so multibyte shards (CJK IDs) qualify. The
-	// character set is unrestricted (shards come from ShardFor), but
-	// traversal/hidden names are excluded.
+// IsShardDirName reports whether name is a shard directory name: exactly
+// two runes (not bytes — multibyte shards from CJK IDs qualify), excluding
+// traversal/hidden characters. Shared with the scanner job so shard
+// detection cannot drift between listing and pruning.
+func IsShardDirName(name string) bool {
 	r := []rune(name)
 	if len(r) != 2 {
 		return false
@@ -169,6 +170,8 @@ func looksLikeShard(name string) bool {
 	}
 	return true
 }
+
+func looksLikeShard(name string) bool { return IsShardDirName(name) }
 
 func hasCurrentMD(folder string) bool {
 	_, err := os.Stat(filepath.Join(folder, "current.md"))

@@ -46,7 +46,7 @@ func (j *DeletedPurge) Run() error {
 		if !ok || deletedAt.After(cutoff) {
 			continue
 		}
-		if _, err := library.PurgeDeleted(j.Library.Root, id); err != nil {
+		if _, err := j.Library.PurgeDeleted(id); err != nil {
 			return fmt.Errorf("purge deleted document %s: %w", id, err)
 		}
 	}

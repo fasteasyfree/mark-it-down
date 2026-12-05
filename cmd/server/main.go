@@ -134,7 +134,9 @@ func main() {
 		if err != nil {
 			return
 		}
-		meta, err := metadata.Load(folder, cfg.PreApprovedTags, string(cfg.TagsPolicy()))
+		// Tolerant load: this is a read/cleanup path — a policy-violating
+		// or stale meta.json must not prevent clearing an expired lock.
+		meta, err := metadata.LoadTolerant(folder)
 		if err != nil {
 			return
 		}
@@ -156,7 +158,6 @@ func main() {
 		"lockReaper":   time.Duration(cfg.JobIntervals.LockReaper) * time.Second,
 		"tempSweeper":  time.Duration(cfg.JobIntervals.TempSweeper) * time.Second,
 		"linkCleanup":  time.Duration(cfg.JobIntervals.LinkCleanup) * time.Second,
-		"reconciler":   time.Duration(cfg.JobIntervals.Reconciler) * time.Second,
 		"logPurging":   time.Duration(cfg.JobIntervals.LogPurging) * time.Second,
 		"deletedPurge": time.Duration(cfg.JobIntervals.DeletedPurge) * time.Second,
 		"importer":     time.Duration(cfg.ImportScanIntervalSeconds) * time.Second,
@@ -167,7 +168,6 @@ func main() {
 	runner.Add(&jobs.Scanner{Library: lib, Live: live})
 	runner.Add(&jobs.LockReaper{Manager: lockMgr, Live: live, OnRelease: clearPersistedLock})
 	runner.Add(&jobs.TempSweeper{Library: lib, Live: live})
-	runner.Add(&jobs.Reconciler{Library: lib, Live: live, OnChange: func(id string) {}})
 	if cfg.JobIntervals.LinkCleanup > 0 {
 		runner.Add(&jobs.LinkCleanup{Library: lib, Live: live, Cleanup: images.Cleanup})
 	}
@@ -236,7 +236,7 @@ func main() {
 			if err != nil {
 				continue
 			}
-			meta, err := metadata.Load(folder, cfg.PreApprovedTags, string(cfg.TagsPolicy()))
+			meta, err := metadata.LoadTolerant(folder)
 			if err != nil {
 				continue
 			}
@@ -271,5 +271,16 @@ func main() {
 
 	log.Printf("mark-it-down listening on %s (web: %s, library: %s)", cfg.ListenAddr, cfg.Resolve(cfg.WebRoot), lib.Root)
 	systemLog.Info("mark-it-down starting up: web=%s library=%s", cfg.Resolve(cfg.WebRoot), lib.Root)
-	log.Fatal(http.ListenAndServe(cfg.ListenAddr, srv.Handler()))
+	// Explicit server with timeouts (round 2 review item 13): bound slow
+	// clients. WriteTimeout must exceed the rayomd PDF export budget (60s)
+	// plus zipping headroom.
+	srvHTTP := &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      180 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	log.Fatal(srvHTTP.ListenAndServe())
 }

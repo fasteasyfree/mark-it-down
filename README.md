@@ -53,10 +53,12 @@ main keys:
   (relative paths resolve against the application root). `cacheDb` is
   deprecated and ignored — the cache subsystem is unwired pending a future
   performance phase.
-- `authMode` (`dev` | `iis`) — dev mode injects claims from `devTestAccounts`;
-  IIS mode maps roles from `expectedGroups`.
+- `authMode` — `dev` (injects claims from `devTestAccounts`). `iis` is
+  accepted by the schema but refused at startup until claim injection is
+  implemented (spec §9).
 - `jobIntervalsSeconds` — scanner/lock-reaper/temp-sweeper/link-cleanup/
-  reconciler/log-purging/deleted-purge cadences (0 disables a job).
+  log-purging/deleted-purge cadences (0 disables a job). The removed
+  `reconciler` and `cacheRebuilder` keys are tolerated on load and ignored.
 - `importScanIntervalSeconds` — importer cadence; **absent** defaults to 60,
   an explicit `0` disables the importer (toggleable live from the management
   page), a positive value sets the interval.
@@ -197,6 +199,15 @@ Every `/api/*` endpoint requires an authenticated identity (dev-mode
   editor to hold the document checkout (otherwise 409).
 - **admin** — everything above plus restore from trash, permanent delete,
   force-unlock, and the whole `/api/management/*` surface.
+
+### Commit contract
+
+`PUT /api/documents/{id}` is a version commit: it requires both `content`
+and a non-empty `comment` (422 otherwise), and validates them **before**
+writing anything — a rejected commit never changes `current.md` or history.
+Metadata-only edits go through `PATCH /api/documents/{id}` (no comment
+needed, no version snapshot). The temp-scratch endpoint rejects malformed
+JSON with 400 rather than treating it as empty content.
 
 ## Tests
 

@@ -16,7 +16,6 @@ func testLive() *Live {
 		"lockReaper":     time.Hour,
 		"tempSweeper":    time.Hour,
 		"linkCleanup":    time.Hour,
-		"reconciler":     time.Hour,
 		"cacheRebuilder": time.Hour,
 		"logPurging":     time.Hour,
 	}, 24*time.Hour, 14, 30, "import")
@@ -105,26 +104,18 @@ func TestLinkCleanupWiring(t *testing.T) {
 	}
 }
 
-func TestReconcilerOnChange(t *testing.T) {
+// Round 2 review item 11: the scanner prunes multibyte (CJK) shards too.
+func TestPruneEmptyShardsMultibyte(t *testing.T) {
 	root := t.TempDir()
-	lib, _ := library.New(root)
-	lib.Create("doc-a", "x")
-	seen := []string{}
-	j := &Reconciler{
-		Library:  lib,
-		Live:     testLive(),
-		OnChange: func(id string) { seen = append(seen, id) },
+	os.MkdirAll(filepath.Join(root, "日本"), 0o755) // empty CJK shard
+	os.MkdirAll(filepath.Join(root, "ab", "doc"), 0o755)
+	if n := pruneEmptyShards(root); n != 1 {
+		t.Fatalf("pruned %d, want 1", n)
 	}
-	if err := j.Run(); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(root, "日本")); !os.IsNotExist(err) {
+		t.Fatal("CJK shard not pruned")
 	}
-	found := false
-	for _, id := range seen {
-		if id == "doc-a" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected doc-a in %v", seen)
+	if _, err := os.Stat(filepath.Join(root, "ab")); err != nil {
+		t.Fatal("non-empty shard pruned")
 	}
 }

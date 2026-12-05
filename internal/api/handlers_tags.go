@@ -41,7 +41,9 @@ func (h *Handlers) existingTags() []string {
 		if err != nil {
 			continue
 		}
-		meta, err := metadata.Load(folder, h.Deps.Meta.PreApprovedTags, h.Deps.Meta.TagsPolicy)
+		// Tolerant load: tag suggestions are a read-only path and must not
+		// hide documents whose tags predate a policy change.
+		meta, err := metadata.LoadTolerant(folder)
 		if err != nil {
 			continue
 		}

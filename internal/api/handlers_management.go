@@ -42,7 +42,7 @@ type MgmtDeps struct {
 }
 
 // jobIntervalKeys are the jobIntervalsSeconds keys that are editable live.
-var jobIntervalKeys = []string{"scanner", "lockReaper", "tempSweeper", "linkCleanup", "reconciler", "logPurging", "deletedPurge"}
+var jobIntervalKeys = []string{"scanner", "lockReaper", "tempSweeper", "linkCleanup", "logPurging", "deletedPurge"}
 
 // editableConfigKeys is the set of top-level properties the management page
 // may edit. Properties whose changes require a restart (listenAddr,
@@ -265,7 +265,6 @@ func (h *Handlers) applyConfigChanges(cfg *config.Config) {
 		"lockReaper":   cfg.JobIntervals.LockReaper,
 		"tempSweeper":  cfg.JobIntervals.TempSweeper,
 		"linkCleanup":  cfg.JobIntervals.LinkCleanup,
-		"reconciler":   cfg.JobIntervals.Reconciler,
 		"logPurging":   cfg.JobIntervals.LogPurging,
 		"deletedPurge": cfg.JobIntervals.DeletedPurge,
 	} {
@@ -347,7 +346,6 @@ func editableConfigSnapshot(cfg *config.Config) map[string]any {
 			"lockReaper":   cfg.JobIntervals.LockReaper,
 			"tempSweeper":  cfg.JobIntervals.TempSweeper,
 			"linkCleanup":  cfg.JobIntervals.LinkCleanup,
-			"reconciler":   cfg.JobIntervals.Reconciler,
 			"logPurging":   cfg.JobIntervals.LogPurging,
 			"deletedPurge": cfg.JobIntervals.DeletedPurge,
 		},

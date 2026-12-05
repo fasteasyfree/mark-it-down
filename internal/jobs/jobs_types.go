@@ -21,11 +21,6 @@ type Scanner struct {
 func (s *Scanner) Name() string            { return "scanner" }
 func (s *Scanner) Interval() time.Duration { return s.Live.GetInterval("scanner") }
 func (s *Scanner) Run() error {
-	ids, err := s.Library.List()
-	if err != nil {
-		return err
-	}
-	_ = ids
 	pruneEmptyShards(s.Library.Root)
 	return nil
 }
@@ -41,17 +36,9 @@ func pruneEmptyShards(root string) int {
 			continue
 		}
 		name := e.Name()
-		if len(name) != 2 {
-			continue
-		}
-		valid := true
-		for _, c := range name {
-			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
-				valid = false
-				break
-			}
-		}
-		if !valid {
+		// Shared predicate with library listing: rune-based, so the
+		// multibyte (CJK) shards created by ShardFor are pruned too.
+		if !library.IsShardDirName(name) {
 			continue
 		}
 		sub := filepath.Join(root, name)
@@ -172,29 +159,6 @@ func (j *LinkCleanup) Run() error {
 		// version (current + historical).
 		supDir := filepath.Join(folder, "supplementary")
 		supplementary.Cleanup(supDir, bodies)
-	}
-	return nil
-}
-
-// Reconciler surfaces external metadata changes; the actual cache update is
-// injected via OnChange (spec §10).
-type Reconciler struct {
-	Library  *library.Library
-	Live     *Live
-	OnChange func(id string)
-}
-
-func (j *Reconciler) Name() string            { return "reconciler" }
-func (j *Reconciler) Interval() time.Duration { return j.Live.GetInterval("reconciler") }
-func (j *Reconciler) Run() error {
-	ids, err := j.Library.List()
-	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if j.OnChange != nil {
-			j.OnChange(id)
-		}
 	}
 	return nil
 }

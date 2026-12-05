@@ -3,8 +3,8 @@ package config
 import (
 	"encoding/json"
 	"os"
-	"strings"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -135,12 +135,26 @@ func TestPreApprovedWithoutTags(t *testing.T) {
 	})
 }
 
-func TestIisModeMissingGroups(t *testing.T) {
-	mutateValid(t, func(m map[string]any) {
-		m["authMode"] = "iis"
-		m["expectedGroups"] = map[string]any{}
-		delete(m, "devTestAccounts")
-	})
+// authMode "iis" is refused outright until claim injection is implemented —
+// even with a complete expectedGroups map.
+func TestIisModeRefused(t *testing.T) {
+	path, _ := writeValid(t)
+	data, _ := os.ReadFile(path)
+	var m map[string]any
+	jsonUnmarshal(t, data, &m)
+	m["authMode"] = "iis"
+	m["expectedGroups"] = map[string]any{"G1": "admin"}
+	delete(m, "devTestAccounts")
+	out, _ := jsonMarshal(m)
+	p := t.TempDir() + "/iis.json"
+	os.WriteFile(p, out, 0o644)
+	_, err := Load(p)
+	if err == nil {
+		t.Fatal("expected iis-mode refusal, got nil")
+	}
+	if !strings.Contains(err.Error(), "not implemented") {
+		t.Fatalf("unexpected error: %v", err)
+	}
 }
 
 func TestNegativeIntervals(t *testing.T) {
@@ -564,5 +578,48 @@ func TestImportScanIntervalTriState(t *testing.T) {
 	}
 	if c.ImportScanIntervalSeconds != 0 {
 		t.Fatalf("explicit 0 = %d, want 0", c.ImportScanIntervalSeconds)
+	}
+}
+
+// Old config files carrying the removed "reconciler" interval key still
+// load (the key is silently ignored, like cacheRebuilder).
+func TestLegacyReconcilerKeyTolerated(t *testing.T) {
+	path, _ := writeValid(t)
+	raw, _ := os.ReadFile(path)
+	p := t.TempDir() + "/legacy.json"
+	os.WriteFile(p, []byte(strings.Replace(string(raw), `"listenAddr"`, `"reconciler": 300, "listenAddr"`, 1)), 0o644)
+	if _, err := Load(p); err != nil {
+		t.Fatalf("legacy reconciler key rejected: %v", err)
+	}
+}
+
+// The shipped example config must stay loadable (guards against drift as
+// keys are added/removed).
+func TestExampleConfigLoads(t *testing.T) {
+	path := filepath.Join("..", "..", "conf", "config.example.json")
+	if _, err := os.Stat(path); err != nil {
+		t.Skipf("example config not found: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("example config is not valid JSON: %v", err)
+	}
+	dir := t.TempDir()
+	lib := filepath.Join(dir, "library")
+	web := filepath.Join(dir, "web")
+	os.MkdirAll(lib, 0o755)
+	os.MkdirAll(web, 0o755)
+	m["libraryFolder"] = lib
+	m["webRoot"] = web
+	m["listenAddr"] = "127.0.0.1:0"
+	out, _ := jsonMarshal(m)
+	p := filepath.Join(dir, "config.json")
+	os.WriteFile(p, out, 0o644)
+	if _, err := Load(p); err != nil {
+		t.Fatalf("example config failed to load: %v", err)
 	}
 }

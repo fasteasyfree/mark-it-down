@@ -96,6 +96,17 @@ func (j *Importer) processFile(srcPath, name string, conv docimport.Converter, c
 	// The document ID is normalized by the library (lowercase, dashes).
 	id, err := j.Library.Create(stem, md)
 	if err != nil {
+		// A document with this ID already exists (e.g. an earlier import
+		// created it before the file was moved). That is terminal, not
+		// transient: moving the file to completed/ keeps the scan clean
+		// instead of retrying (and error-logging) it forever.
+		if strings.Contains(err.Error(), "already exists") {
+			if merr := j.duplicateFile(srcPath, name, completedDir, stem); merr != nil {
+				return fmt.Errorf("create document: %w (also failed to archive duplicate: %v)", err, merr)
+			}
+			j.log("skipped %s: document %q already exists (file moved to completed/)", name, stem)
+			return nil
+		}
 		return fmt.Errorf("create document: %w", err)
 	}
 	// Persist meta.json (title = file stem, no tags). Any failure after the
@@ -125,6 +136,17 @@ func (j *Importer) processFile(srcPath, name string, conv docimport.Converter, c
 	}
 	j.log("imported %s -> document %s", name, id)
 	return nil
+}
+
+// duplicateFile archives a source file whose document already exists into
+// completed/ under a non-conflicting name.
+func (j *Importer) duplicateFile(srcPath, name, completedDir, stem string) error {
+	if err := os.MkdirAll(completedDir, 0o755); err != nil {
+		return err
+	}
+	dupName := "duplicate-" + name
+	dest := uniqueDest(completedDir, dupName)
+	return os.Rename(srcPath, dest)
 }
 
 // uniqueDest returns a non-conflicting destination path for name inside dir.

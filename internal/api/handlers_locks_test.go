@@ -9,6 +9,7 @@ import (
 
 	"github.com/mark-it-down/mark-it-down/internal/library"
 	"github.com/mark-it-down/mark-it-down/internal/locks"
+	"github.com/mark-it-down/mark-it-down/internal/metadata"
 )
 
 func TestCommitRejectedWhileCheckedOutByOther(t *testing.T) {
@@ -204,4 +205,60 @@ func out2version(t *testing.T, out map[string]any) string {
 	}
 	t.Fatalf("no version in %v", out)
 	return ""
+}
+
+// --- Round 2 review item 6/8: unified lock authorisation + persistence ---
+
+// Headerless lock actions are 401; viewers are 403 on all three actions.
+func TestLockActionsAuthorisation(t *testing.T) {
+	srv, lib, _ := newTestServer(t)
+	seedDoc(t, srv, "lockauth")
+	folder := docFolder(t, lib, "lockauth")
+
+	for _, action := range []string{"lock", "lock/unlock"} {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/documents/lockauth/"+action, strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("headerless %s: code=%d, want 401", action, resp.StatusCode)
+		}
+	}
+	for _, action := range []string{"lock", "lock/unlock", "lock/confirm"} {
+		code, _ := postAs(t, srv.URL+"/api/documents/lockauth/"+action, "{}", "viewer.bob")
+		if code != http.StatusForbidden {
+			t.Fatalf("viewer %s: code=%d, want 403", action, code)
+		}
+	}
+	_ = folder
+}
+
+// Confirm persists the renewed expiry to meta.json (survives restart).
+func TestLockConfirmPersistsExpiry(t *testing.T) {
+	srv, lib, _ := newTestServer(t)
+	seedDoc(t, srv, "conf-doc")
+	folder := docFolder(t, lib, "conf-doc")
+
+	if code, _ := postAs(t, srv.URL+"/api/documents/conf-doc/lock", "{}", "editor.alice"); code != http.StatusOK {
+		t.Fatalf("acquire: %d", code)
+	}
+	time.Sleep(1100 * time.Millisecond) // make the renewal observable
+	code, out := postAs(t, srv.URL+"/api/documents/conf-doc/lock/confirm", "{}", "editor.alice")
+	if code != http.StatusOK {
+		t.Fatalf("confirm: %d out=%v", code, out)
+	}
+	meta, err := metadata.LoadTolerant(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.LockedBy != "editor.alice" || meta.LockExpiresAt == nil {
+		t.Fatalf("lock fields not persisted: %+v", meta)
+	}
+	// expiry must be roughly TTL away (persisted), not the original acquire time
+	if time.Until(*meta.LockExpiresAt) < 10*time.Minute {
+		t.Fatalf("persisted expiry too soon: %v", meta.LockExpiresAt)
+	}
 }

@@ -88,7 +88,7 @@ func TestImporterLeavesFailedFilesInPlace(t *testing.T) {
 	}
 }
 
-func TestImporterSkipsExistingDocument(t *testing.T) {
+func TestImporterDuplicatesArchivedNotRetried(t *testing.T) {
 	root := t.TempDir()
 	os.MkdirAll(filepath.Join(root, "library"), 0o755)
 	lib, _ := library.New(filepath.Join(root, "library"))
@@ -105,13 +105,21 @@ func TestImporterSkipsExistingDocument(t *testing.T) {
 	if err := j.Run(); err != nil {
 		t.Fatal(err)
 	}
-	// existing document untouched; file left in import folder
-	if _, err := os.Stat(filepath.Join(importDir, "report.csv")); err != nil {
-		t.Fatal("file should stay in import folder when document exists")
+	// the duplicate is out of the scan path (completed/) and the file is
+	// kept, not deleted
+	if _, err := os.Stat(filepath.Join(importDir, "report.csv")); !os.IsNotExist(err) {
+		t.Fatal("duplicate should be moved out of the import folder")
+	}
+	if _, err := os.Stat(filepath.Join(importDir, "completed", "duplicate-report.csv")); err != nil {
+		t.Fatalf("duplicate should be archived in completed/: %v", err)
 	}
 	body, _ := lib.Read("report")
 	if body != "existing" {
 		t.Fatal("existing document should not be overwritten")
+	}
+	// a second scan is a clean no-op
+	if err := j.Run(); err != nil {
+		t.Fatalf("second scan should succeed: %v", err)
 	}
 }
 
