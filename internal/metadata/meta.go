@@ -29,6 +29,13 @@ type Meta struct {
 	// DeletedAt marks the document as trashed (set when moved to __DELETED__,
 	// cleared on restore). The retention-based purge job keys off this.
 	DeletedAt  *time.Time `json:"deletedAt,omitempty"`
+	// Description is a brief synopsis of the document (plain text). It is
+	// stored WITHOUT the template prefix — the prefix is added at display time
+	// (TemplatePrefix).
+	Description string `json:"description,omitempty"`
+	// TemplatePrefix is the prefix frozen in when the document was created
+	// from a template that had one. Never user-editable.
+	TemplatePrefix string `json:"templatePrefix,omitempty"`
 }
 
 // UnmarshalJSON tolerates empty strings ("" or null) for the lock timestamps

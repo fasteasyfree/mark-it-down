@@ -19,7 +19,14 @@
     newTitle: $('#new-title'),
     newTemplate: $('#new-template'),
     newId: $('#new-id'),
+    newDescription: $('#new-description'),
+    newTemplatePrefix: $('#new-template-prefix'),
     crumbId: $('#doc-crumb-id'),
+    descriptionSection: $('#description-section'),
+    sideDescription: $('#side-description'),
+    sidePrefix: $('#side-prefix'),
+    descriptionActions: $('#description-actions'),
+    btnSaveDescription: $('#btn-save-description'),
     titleInput: $('#doc-title-input'),
     lockChip: $('#lock-chip'),
     lockBanner: $('#lock-banner'),
@@ -114,6 +121,8 @@
     confirmWindowMs: 30000, // confirm-prompt window (seconds -> ms), server-configured
     pendingScratch: null,   // scratch content loaded during loadDocument (not yet displayed)
     supplementary: [],      // supplementary files reported by the server
+    description: '',       // plain-text synopsis shown on the homepage
+    templatePrefix: '',    // frozen-in prefix from the source template (read-only)
   };
 
   // ---------- helpers ----------
@@ -138,6 +147,27 @@
     els.creationView.hidden = false;
     els.viewerView.hidden = true;
     // keep the ID field in sync with the title unless the user typed one
+    // Prefixes are NOT editable — the hint only tells the user what the
+    // template will prepend to their description.
+    let prefixByTemplate = new Map();
+    async function setPrefixHint() {
+      if (!els.newTemplatePrefix) return;
+      const name = els.newTemplate ? els.newTemplate.value : '';
+      const prefix = name ? (prefixByTemplate.get(name) || '') : '';
+      if (prefix) {
+        els.newTemplatePrefix.hidden = false;
+        els.newTemplatePrefix.textContent = '';
+        els.newTemplatePrefix.appendChild(document.createTextNode('Template prefix: '));
+        const code = document.createElement('code');
+        code.textContent = prefix;
+        els.newTemplatePrefix.appendChild(code);
+        els.newTemplatePrefix.appendChild(document.createTextNode(' — your description becomes “' + prefix + ': …”'));
+      } else {
+        els.newTemplatePrefix.hidden = true;
+      }
+    }
+    if (els.newTemplate) els.newTemplate.addEventListener('change', setPrefixHint);
+
     async function loadTemplates() {
       if (!els.newTemplate) return;
       try {
@@ -159,11 +189,13 @@
             opt.selected = true;
           }
           els.newTemplate.appendChild(opt);
+          prefixByTemplate.set(t.name, t.prefix || '');
         }
         if (!matched) els.newTemplate.value = '';
       } catch (_) {
         /* leave blank-only */
       }
+      setPrefixHint();
     }
     loadTemplates();
 
@@ -180,7 +212,7 @@
       if (!id) id = slugify(title);
       if (!id) { showBanner('ID is required (or auto-derive it from the title).', 'warn'); return; }
       try {
-        const res = await Api.createDocument({ id, title, content: '', template: els.newTemplate ? els.newTemplate.value : '' });
+        const res = await Api.createDocument({ id, title, content: '', description: els.newDescription ? els.newDescription.value.trim() : '', template: els.newTemplate ? els.newTemplate.value : '' });
         // settle the URL before loading so a refresh re-opens the doc, not the form
         history.replaceState({}, '', `/document.html?id=${encodeURIComponent(res.id)}`);
         await loadDocument(res.id);
@@ -335,6 +367,8 @@
     state.createdAt = doc.createdAt || '';
     state.updatedAt = doc.updatedAt || '';
     state.by = doc.updatedBy || '';
+    state.description = typeof doc.description === 'string' ? doc.description : '';
+    state.templatePrefix = typeof doc.templatePrefix === 'string' ? doc.templatePrefix : '';
 
     // If the user holds the checkout and a scratch file exists, show the
     // scratch version — not current.md — so in-progress edits survive
@@ -735,6 +769,57 @@
   }
 
   // Enables/disables the checkout-gated sidebar controls and the CSS class
+  function renderDescription() {
+    if (!els.sideDescription) return;
+    if (els.descriptionSection) els.descriptionSection.hidden = !!state.deleted;
+    if (document.activeElement !== els.sideDescription) {
+      els.sideDescription.value = state.description || '';
+    }
+    if (els.sidePrefix) {
+      if (state.templatePrefix) {
+        els.sidePrefix.hidden = false;
+        els.sidePrefix.textContent = '';
+        els.sidePrefix.appendChild(document.createTextNode('Template prefix: '));
+        const code = document.createElement('code');
+        code.textContent = state.templatePrefix;
+        els.sidePrefix.appendChild(code);
+        els.sidePrefix.appendChild(document.createTextNode(' (read-only)'));
+      } else {
+        els.sidePrefix.hidden = true;
+      }
+    }
+    const editable = state.isEditing && !state.deleted;
+    els.sideDescription.disabled = !editable;
+    const dirty = (els.sideDescription.value || '') !== (state.description || '');
+    if (els.descriptionActions) els.descriptionActions.hidden = !(editable && dirty);
+  }
+
+  if (els.sideDescription) {
+    els.sideDescription.addEventListener('input', () => { renderDescription(); });
+  }
+  if (els.btnSaveDescription) {
+    els.btnSaveDescription.addEventListener('click', async () => {
+      if (!state.currentId) return;
+      const text = (els.sideDescription.value || '').trim();
+      if (text === (state.description || '')) { renderDescription(); return; }
+      const btn = els.btnSaveDescription;
+      btn.disabled = true;
+      try {
+        const res = await Api.updateMeta(state.currentId, { description: text });
+        if (res && typeof res.description === 'string') state.description = res.description;
+        else state.description = text;
+        if (res && typeof res.templatePrefix === 'string') state.templatePrefix = res.templatePrefix;
+        els.sideDescription.value = state.description;
+        renderDescription();
+        showBanner('Description saved.', 'info');
+      } catch (err) {
+        showBanner('Failed to save description: ' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
   // that drives the "is editing" styling. Call this from any path that flips
   // state.isEditing — otherwise the sidebar stays disabled until the next
   // poll re-renders the lock UI.
@@ -746,6 +831,7 @@
     renderTags();
     // tags form only while checked out — tags always display
     if (els.tagForm) els.tagForm.hidden = !state.isEditing;
+    renderDescription();
     // commit form appears only while checked out
     if (els.commitPanel) els.commitPanel.hidden = !state.isEditing;
     if (state.deleted) {

@@ -3,12 +3,12 @@ package api
 
 import (
 	"encoding/json"
-	"sort"
 	"fmt"
-	"strconv"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -181,7 +181,7 @@ func (h *Handlers) Handle(w http.ResponseWriter, r *http.Request) {
 	if parts[0] == "config" && len(parts) == 2 && parts[1] == "locks" && r.Method == http.MethodGet {
 		m := lockManager(h)
 		writeJSON(w, http.StatusOK, map[string]any{
-			"ttlSeconds":          int(m.TTL().Seconds()),
+			"ttlSeconds":           int(m.TTL().Seconds()),
 			"confirmWindowSeconds": int(m.ConfirmWindow().Seconds()),
 		})
 		return
@@ -338,16 +338,18 @@ func (h *Handlers) searchableDocs(deleted bool) []search.Doc {
 			}
 		}
 		docs = append(docs, search.Doc{
-			ID:         id,
-			Title:      meta.Title,
-			Authors:    []string{meta.CreatedBy, meta.UpdatedBy},
-			Tags:       meta.Tags,
-			CreatedAt:  meta.CreatedAt.Format(time.RFC3339),
-			UpdatedAt:  meta.UpdatedAt.Format(time.RFC3339),
-			UpdatedBy:  meta.UpdatedBy,
-			Body:       string(body),
-			FirstPara:  firstParagraph(string(body)),
-			ImageDescs: descs,
+			ID:             id,
+			Title:          meta.Title,
+			Description:    meta.Description,
+			TemplatePrefix: meta.TemplatePrefix,
+			Authors:        []string{meta.CreatedBy, meta.UpdatedBy},
+			Tags:           meta.Tags,
+			CreatedAt:      meta.CreatedAt.Format(time.RFC3339),
+			UpdatedAt:      meta.UpdatedAt.Format(time.RFC3339),
+			UpdatedBy:      meta.UpdatedBy,
+			Body:           string(body),
+			FirstPara:      firstParagraph(string(body)),
+			ImageDescs:     descs,
 		})
 	}
 	return docs
@@ -400,14 +402,21 @@ func (h *Handlers) filteredDocuments(q url.Values, deleted bool) []map[string]an
 	}
 	docs := make([]map[string]any, 0, len(matching))
 	for _, d := range matching {
-		docs = append(docs, map[string]any{
+		doc := map[string]any{
 			"id":        d.ID,
 			"title":     d.Title,
 			"tags":      d.Tags,
 			"createdAt": d.CreatedAt,
 			"updatedAt": d.UpdatedAt,
 			"updatedBy": d.UpdatedBy,
-		})
+		}
+		if d.Description != "" {
+			doc["description"] = d.Description
+		}
+		if d.TemplatePrefix != "" {
+			doc["templatePrefix"] = d.TemplatePrefix
+		}
+		docs = append(docs, doc)
 	}
 	return docs
 }
@@ -446,11 +455,12 @@ func (h *Handlers) listTemplates(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ID      string   `json:"id"`
-		Title   string   `json:"title"`
-		Content string   `json:"content"`
-		Tags    []string `json:"tags"`
-		Template string  `json:"template"`
+		ID          string   `json:"id"`
+		Title       string   `json:"title"`
+		Content     string   `json:"content"`
+		Description string   `json:"description"`
+		Tags        []string `json:"tags"`
+		Template    string   `json:"template"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
@@ -477,6 +487,10 @@ func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
 	folder, _ := library.ResolveExisting(h.Library.Root, id)
 	meta := metadata.New(id, body.Title, "api")
 	meta.Tags = body.Tags
+	meta.Description = strings.TrimSpace(body.Description)
+	if strings.TrimSpace(body.Template) != "" {
+		meta.TemplatePrefix = templates.Prefix(h.Deps.TemplatesDir.String(), body.Template)
+	}
 	if err := meta.Validate(h.Meta.PreApprovedTags, h.Meta.TagsPolicy); err != nil {
 		// Revert the create on invalid meta
 		h.Library.Delete(id)
@@ -488,7 +502,7 @@ func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.logAction(r, "document created: %s", id)
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "title": meta.Title})
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "title": meta.Title, "description": meta.Description, "templatePrefix": meta.TemplatePrefix})
 }
 
 func (h *Handlers) getDocument(w http.ResponseWriter, r *http.Request, id string) {
@@ -535,6 +549,12 @@ func (h *Handlers) getDocument(w http.ResponseWriter, r *http.Request, id string
 		"tags":  meta.Tags,
 		"body":  string(content),
 		"temp":  tempExists,
+	}
+	if meta.Description != "" {
+		doc["description"] = meta.Description
+	}
+	if meta.TemplatePrefix != "" {
+		doc["templatePrefix"] = meta.TemplatePrefix
 	}
 	if tempExists {
 		if info, found, err := library.TempInfo(h.Library.Root, id); err == nil && found && info != nil {
@@ -636,15 +656,16 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 // go through PUT. Requires no comment.
 func (h *Handlers) updateMeta(w http.ResponseWriter, r *http.Request, id string) {
 	var body struct {
-		Title string   `json:"title"`
-		Tags  []string `json:"tags"`
+		Title       string   `json:"title"`
+		Description *string  `json:"description"`
+		Tags        []string `json:"tags"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 		return
 	}
-	if strings.TrimSpace(body.Title) == "" && body.Tags == nil {
-		writeError(w, http.StatusBadRequest, "title or tags required")
+	if strings.TrimSpace(body.Title) == "" && body.Tags == nil && body.Description == nil {
+		writeError(w, http.StatusBadRequest, "title, tags or description required")
 		return
 	}
 	id, err := library.DocumentID(id)
@@ -664,6 +685,9 @@ func (h *Handlers) updateMeta(w http.ResponseWriter, r *http.Request, id string)
 	if strings.TrimSpace(body.Title) != "" {
 		meta.Title = strings.TrimSpace(body.Title)
 	}
+	if body.Description != nil {
+		meta.Description = strings.TrimSpace(*body.Description)
+	}
 	if body.Tags != nil {
 		meta.Tags = body.Tags
 	}
@@ -682,9 +706,11 @@ func (h *Handlers) updateMeta(w http.ResponseWriter, r *http.Request, id string)
 	}
 	h.logAction(r, "document metadata updated: %s", id)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id":    id,
-		"title": meta.Title,
-		"tags":  meta.Tags,
+		"id":             id,
+		"title":          meta.Title,
+		"tags":           meta.Tags,
+		"description":    meta.Description,
+		"templatePrefix": meta.TemplatePrefix,
 	})
 }
 

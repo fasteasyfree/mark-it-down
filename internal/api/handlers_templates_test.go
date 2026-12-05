@@ -121,3 +121,94 @@ func TestCreateDocumentBadTemplate(t *testing.T) {
 	}
 }
 
+
+func TestCreateDocumentStoresDescriptionAndPrefix(t *testing.T) {
+	srv, tplDir := newTemplateServer(t)
+	if err := os.WriteFile(filepath.Join(tplDir, "notes.md.meta.json"), []byte(`{"prefix":"System Process"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"id":"desc-doc","title":"Desc","template":"notes.md","description":"new user onboarding"}`
+	req, _ := http.NewRequest("POST", srv.URL+"/api/documents", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	var created map[string]any
+	json.NewDecoder(resp.Body).Decode(&created)
+	if created["description"] != "new user onboarding" {
+		t.Errorf("description = %v", created["description"])
+	}
+	if created["templatePrefix"] != "System Process" {
+		t.Errorf("templatePrefix = %v", created["templatePrefix"])
+	}
+
+	// fetch back and verify the metadata carries both
+	req2, _ := http.NewRequest("GET", srv.URL+"/api/documents/desc-doc", nil)
+	req2.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+	var doc map[string]any
+	json.NewDecoder(resp2.Body).Decode(&doc)
+	if doc["description"] != "new user onboarding" {
+		t.Errorf("doc description = %v", doc["description"])
+	}
+	if doc["templatePrefix"] != "System Process" {
+		t.Errorf("doc templatePrefix = %v", doc["templatePrefix"])
+	}
+}
+
+func TestPatchMetaUpdatesDescription(t *testing.T) {
+	srv, _ := newTemplateServer(t)
+	// create first
+	body := `{"id":"meta-desc-doc","title":"Meta Desc","description":"original"}`
+	req, _ := http.NewRequest("POST", srv.URL+"/api/documents", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	// patch the description
+	req, _ = http.NewRequest("PATCH", srv.URL+"/api/documents/meta-desc-doc", strings.NewReader(`{"description":"revised synopsis"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	var out map[string]any
+	json.NewDecoder(resp.Body).Decode(&out)
+	if out["description"] != "revised synopsis" {
+		t.Errorf("description = %v", out["description"])
+	}
+
+	// and clearing it works
+	req, _ = http.NewRequest("PATCH", srv.URL+"/api/documents/meta-desc-doc", strings.NewReader(`{"description":""}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out2 map[string]any
+	json.NewDecoder(resp.Body).Decode(&out2)
+	if out2["description"] != "" {
+		t.Errorf("after clear: description = %v", out2["description"])
+	}
+}

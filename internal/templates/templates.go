@@ -4,6 +4,7 @@
 package templates
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,11 +17,14 @@ import (
 // (e.g. "notes.md"); Label is the display name (file name without extension).
 // Snippet is a short plain-text excerpt of the template body; ModTime is the
 // file modification time in "2006-01-02 15:04:05" form (empty when unavailable).
+// Prefix is the (optional) display prefix frozen into documents created from
+// this template — empty when the template has no sidecar metadata.
 type Template struct {
 	Name    string `json:"name"`
 	Label   string `json:"label"`
 	Snippet string `json:"snippet"`
 	ModTime string `json:"modTime"`
+	Prefix  string `json:"prefix"`
 }
 
 var (
@@ -85,6 +89,7 @@ func List(dir string) ([]Template, error) {
 		if data, err := os.ReadFile(path); err == nil {
 			t.Snippet = snippetFor(string(data))
 		}
+		t.Prefix = Prefix(dir, e.Name())
 		if st, err := e.Info(); err == nil {
 			t.ModTime = st.ModTime().Format("2006-01-02 15:04:05")
 		}
@@ -126,6 +131,28 @@ func Resolve(dir, name string) (string, error) {
 		return "", fmt.Errorf("template %q not found", name)
 	}
 	return cleanPath, nil
+}
+
+// Prefix reads the template's prefix from its sidecar metadata file
+// (<name>.meta.json, e.g. "notes.md.meta.json"). A missing or unreadable file
+// simply yields an empty prefix — the prefix is an optional courtesy, never
+// required. The prefix is stored verbatim (no markdown processing).
+func Prefix(dir, name string) string {
+	if !validName(name) {
+		return ""
+	}
+	path := filepath.Join(dir, name+".meta.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var meta struct {
+		Prefix string `json:"prefix"`
+	}
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(meta.Prefix)
 }
 
 // Load reads and returns the content of the named template.

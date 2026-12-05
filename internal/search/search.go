@@ -10,16 +10,18 @@ import (
 
 // Doc is the view of a document used for search.
 type Doc struct {
-	ID         string
-	Title      string
-	Authors    []string
-	Tags       []string
-	CreatedAt  string // ISO-ish, compared lexicographically
-	UpdatedAt  string
-	UpdatedBy  string
-	Body       string
-	FirstPara  string
-	ImageDescs []string
+	ID             string
+	Title          string
+	Description    string
+	TemplatePrefix string
+	Authors        []string
+	Tags           []string
+	CreatedAt      string // ISO-ish, compared lexicographically
+	UpdatedAt      string
+	UpdatedBy      string
+	Body           string
+	FirstPara      string
+	ImageDescs     []string
 }
 
 // Filters describes a metadata filter request (spec §8).
@@ -102,7 +104,7 @@ func TokenSearch(docs []Doc, q string) []Doc {
 	for _, d := range docs {
 		// Build searchable text: title + first para + image descriptions.
 		// Per spec, we do NOT index the full body.
-		searchable := strings.ToLower(d.Title + "\n" + d.FirstPara + "\n" + strings.Join(d.ImageDescs, "\n"))
+		searchable := strings.ToLower(d.Title + "\n" + d.Description + "\n" + d.FirstPara + "\n" + strings.Join(d.ImageDescs, "\n"))
 		fields := tokenTokensSet(searchable)
 		ok := true
 		for _, qt := range qTokens {

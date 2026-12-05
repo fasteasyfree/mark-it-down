@@ -98,13 +98,24 @@ main keys:
 - **Images** — multipart upload via the editor with a required description
   (alt text), referenced by relative path; pruned by the link-cleanup job.
 - **Tags & search** — tag filtering (multi-tag, wildcard), status/author/
-  date filters, token-presence text search over title/first paragraph/image
-  descriptions; recent-documents widget on the homepage. Tag editing supports
-  suggestions from existing + system tags (`tags.txt`), multi-tag entry
-  (space or a suggestion locks one in, Add/Enter commits the whole set),
-  system tags (available for selection, never required) and mandatory tags
-  (`mandatoryTags` config; commits and tag updates are rejected until every
-  mandatory tag is present).
+  date filters, token-presence text search over title/description/first
+  paragraph/image descriptions; recent-documents widget on the homepage. Tag
+  editing supports suggestions from existing + system tags (`tags.txt`),
+  multi-tag entry (space or a suggestion locks one in, Add/Enter commits the
+  whole set), system tags (available for selection, never required) and
+  mandatory tags (`mandatoryTags` config; commits and tag updates are rejected
+  until every mandatory tag is present).
+- **Descriptions** — each document has a plain-text description (a brief
+  synopsis). It is entered on the creation form (multi-line, optional), frozen
+  in the document's metadata, and updatable from the document sidebar once
+  checked out. It is shown on the homepage list card and in the recent-documents
+  hover preview. When the document was created from a template that has a
+  **prefix** (stored in the template's sidecar `<name>.md.meta.json`), the
+  full display form is `<prefix>: <description>` — the prefix is read-only and
+  never editable.
+- **Homepage pagination** — the homepage list shows a selectable page size
+  (10/25/50/100, default 10, persisted per browser) with Prev/Next page
+  controls; tag filtering and searching apply before pagination.
 - **Supplementary files** — drag-and-drop or the sidebar "Add file" button
   attaches extra files to a document (stored in `supplementary/` under a
   sanitized form of the original filename, with a numeric suffix on
@@ -118,7 +129,11 @@ main keys:
   images exist), HTML (same zip behaviour), and PDF via the rayomd CLI
   (`utilities/rayomd`) with the option hidden when the executable is missing.
 - **Templates** — markdown templates in `templates/`; the creation form has a
-  Template dropdown (Blank + each template, configured default). The
+  Template dropdown (Blank + each template, configured default). A template
+  may carry a display prefix via a sidecar `<name>.md.meta.json`
+  (`{"prefix": "System Process"}`); documents created from it freeze the
+  prefix into their metadata and show `prefix: description` everywhere the
+  description appears. The
   management page lists the templates as thumbnails (same style as the
   homepage "Recently worked on" section); clicking one pops the shared Toast
   editor into the page with Save/Cancel buttons. Template editing uses the

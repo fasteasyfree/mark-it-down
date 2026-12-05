@@ -19,11 +19,28 @@
     tagSectionCount: $('#tag-section-count'),
     tagFilterInput: $('#tag-filter-input'),
     tagCloud: $('#tag-cloud'),
+    pagerInfo: $('#pager-info'),
+    pagerSize: $('#pager-size'),
+    pagerPrev: $('#pager-prev'),
+    pagerNext: $('#pager-next'),
   };
 
   let filterTimer = null;
   let cachedAllDocs = null;  // last unfiltered list (drives cloud + recent)
   let showDeleted = false;  // admin-only: list deleted documents instead
+
+  // pagination — the page size persists per user; the current page resets
+  // (to 0) whenever the filters or the page size change.
+  const PAGE_SIZE_KEY = 'mdk-page-size';
+  const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
+  let pageSize = (() => {
+    try {
+      const v = parseInt(localStorage.getItem(PAGE_SIZE_KEY) || '', 10);
+      if (PAGE_SIZE_OPTIONS.includes(v)) return v;
+    } catch (_) {}
+    return 10;
+  })();
+  let page = 0;
 
   // selected tags (synced to the URL query string)
   const url = new URL(window.location.href);
@@ -105,6 +122,15 @@
     return e;
   }
 
+  // The template prefix (frozen at creation time) is always shown in front of
+  // the description, e.g. "System Process: new user onboarding".
+  function displayDescription(doc) {
+    const desc = (doc && typeof doc.description === 'string') ? doc.description.trim() : '';
+    if (!desc) return '';
+    const prefix = (doc && typeof doc.templatePrefix === 'string') ? doc.templatePrefix.trim() : '';
+    return prefix ? `${prefix}: ${desc}` : desc;
+  }
+
   // --- recently-worked-on section ---
   function renderRecent(allDocs) {
     const section = els.recentSection;
@@ -143,6 +169,10 @@
       const previewThumb = el('span', 'recent-preview-thumb', (entry.title || entry.id || '?').trim()[0].toUpperCase());
       const previewBody = el('span', 'recent-preview-body');
       previewBody.appendChild(el('span', 'recent-preview-title', doc ? (doc.title || doc.id) : (entry.title || entry.id)));
+      const rDesc = displayDescription(doc);
+      if (rDesc) {
+        previewBody.appendChild(el('span', 'recent-preview-snippet', rDesc));
+      }
       const docTags = (doc && doc.tags) || [];
       if (docTags.length) {
         const tagsWrap = el('span', 'recent-preview-tags');
@@ -196,8 +226,38 @@
   }
 
   // --- documents list ---
+  function renderPager(total, totalPages) {
+    const info = els.pagerInfo;
+    const prev = els.pagerPrev;
+    const next = els.pagerNext;
+    const size = els.pagerSize;
+    if (!info) return;
+    if (size) size.value = String(pageSize);
+    if (total === 0) {
+      info.textContent = '';
+      if (prev) prev.disabled = true;
+      if (next) next.disabled = true;
+      return;
+    }
+    const from = page * pageSize + 1;
+    const to = Math.min((page + 1) * pageSize, total);
+    info.textContent = `Page ${page + 1} of ${totalPages} · ${from}–${to} of ${total}`;
+    if (prev) prev.disabled = page <= 0;
+    if (next) next.disabled = page >= totalPages - 1;
+  }
+
+  function renderList(docs) {
+    const total = docs.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    if (page >= totalPages) page = totalPages - 1;
+    const start = page * pageSize;
+    const pageDocs = docs.slice(start, start + pageSize);
+    if (els.docCount) els.docCount.textContent = total ? `(${total})` : '';
+    renderDocList(pageDocs);
+    renderPager(total, totalPages);
+  }
+
   function renderDocList(docs) {
-    els.docCount.textContent = docs.length ? `(${docs.length})` : '';
     els.filterNote.hidden = !hasFilters();
     els.docList.innerHTML = '';
 
@@ -221,6 +281,13 @@
       const title = document.createElement('span');
       title.className = 'doc-title';
       title.textContent = doc.title || doc.id;
+
+      const descText = displayDescription(doc);
+      const desc = descText ? document.createElement('span') : null;
+      if (desc) {
+        desc.className = 'doc-desc';
+        desc.textContent = descText;
+      }
 
       const idLine = document.createElement('span');
       idLine.className = 'doc-id';
@@ -268,6 +335,7 @@
       }
 
       a.appendChild(title);
+      if (desc) a.appendChild(desc);
       a.appendChild(idLine);
       a.appendChild(meta);
       li.appendChild(a);
@@ -293,10 +361,10 @@
     renderRecent(showDeleted ? await fetchRegularDocs() : allDocs);
     renderTagCloud(allDocs);
 
-    // filtered list (q + selected tag)
+    // filtered list (q + selected tag) — paginated
     try {
       const res = await Api.listDocuments(currentFilters());
-      renderDocList(res.documents || []);
+      renderList(res.documents || []);
     } catch (err) {
       els.docList.innerHTML = '';
       const li = document.createElement('li');
@@ -319,6 +387,7 @@
   }
 
   function scheduleLoad() {
+    page = 0;
     clearTimeout(filterTimer);
     filterTimer = setTimeout(load, 200);
   }
@@ -355,6 +424,28 @@
       btn.setAttribute('aria-pressed', String(showDeleted));
     }
     if (els.headTitle) els.headTitle.textContent = showDeleted ? 'Deleted documents' : 'Documents';
+  }
+
+  if (els.pagerPrev) {
+    els.pagerPrev.addEventListener('click', () => {
+      if (page > 0) { page -= 1; load(); }
+    });
+  }
+  if (els.pagerNext) {
+    els.pagerNext.addEventListener('click', () => {
+      page += 1;
+      load();
+    });
+  }
+  if (els.pagerSize) {
+    els.pagerSize.addEventListener('change', () => {
+      const v = parseInt(els.pagerSize.value, 10);
+      if (!PAGE_SIZE_OPTIONS.includes(v)) return;
+      pageSize = v;
+      page = 0;
+      try { localStorage.setItem(PAGE_SIZE_KEY, String(v)); } catch (_) {}
+      load();
+    });
   }
 
   if (els.showDeletedBtn) {

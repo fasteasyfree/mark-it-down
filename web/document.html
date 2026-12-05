@@ -58,6 +58,11 @@
             <span class="field-label">ID <small>(slug)</small></span>
             <input id="new-id" name="id" type="text" required maxlength="80" placeholder="auto-derived from title">
           </label>
+          <label class="field">
+            <span class="field-label">Description <small>(optional)</small></span>
+            <textarea id="new-description" name="description" rows="3" maxlength="2000" placeholder="Brief synopsis — shown on the homepage."></textarea>
+            <span id="new-template-prefix" class="muted-sm field-note" hidden></span>
+          </label>
           <button type="submit" class="btn btn-primary">Create document</button>
         </form>
       </div>
@@ -138,6 +143,15 @@
                 <textarea id="commit-comment" rows="2" maxlength="500" placeholder="Describe this change (required)…"></textarea>
                 <button id="btn-commit" type="submit" class="btn btn-primary" disabled title="Hold the checkout to commit">Commit</button>
               </form>
+            </div>
+
+            <div id="description-section">
+              <h3 class="side-title">Description</h3>
+              <p id="side-prefix" class="muted-sm side-prefix" hidden></p>
+              <textarea id="side-description" class="side-description" rows="3" maxlength="2000" placeholder="Brief synopsis — shown on the homepage." aria-label="Document description"></textarea>
+              <div id="description-actions" class="description-actions" hidden>
+                <button id="btn-save-description" type="button" class="btn btn-primary btn-sm">Save description</button>
+              </div>
             </div>
 
             <h3 class="side-title">Details</h3>

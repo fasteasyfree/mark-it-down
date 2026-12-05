@@ -147,3 +147,32 @@ func TestCreateGeneratesNameAndRejectsDuplicates(t *testing.T) {
 		t.Fatal("expected error for invalid name")
 	}
 }
+
+func TestPrefixReadsSidecarMeta(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "notes.md"), []byte("# Notes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// no sidecar → empty
+	if got := Prefix(dir, "notes.md"); got != "" {
+		t.Fatalf("got %q", got)
+	}
+	// sidecar with prefix
+	if err := os.WriteFile(filepath.Join(dir, "notes.md.meta.json"), []byte(`{"prefix":"System Process"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := Prefix(dir, "notes.md"); got != "System Process" {
+		t.Fatalf("got %q", got)
+	}
+	// corrupt sidecar → empty, not an error
+	if err := os.WriteFile(filepath.Join(dir, "notes.md.meta.json"), []byte(`{`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := Prefix(dir, "notes.md"); got != "" {
+		t.Fatalf("got %q", got)
+	}
+	// invalid name → empty
+	if got := Prefix(dir, "../evil.md"); got != "" {
+		t.Fatalf("got %q", got)
+	}
+}

@@ -59,6 +59,22 @@
     </div>
 
     <ul id="doc-list" class="doc-list" aria-label="Documents"></ul>
+
+    <div class="home-pager" role="navigation" aria-label="Pagination">
+      <span id="pager-info" class="pager-info"></span>
+      <span class="pager-controls">
+        <label class="pager-size">Show
+          <select id="pager-size" aria-label="Number of documents per page">
+            <option value="10">10</option>
+            <option value="25">25</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+          </select>
+          per page</label>
+        <button id="pager-prev" type="button" class="btn btn-outline btn-sm" disabled>Prev</button>
+        <button id="pager-next" type="button" class="btn btn-outline btn-sm">Next</button>
+      </span>
+    </div>
   </main>
 
   <script src="/js/api.js"></script>
