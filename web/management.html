@@ -59,6 +59,23 @@
             <strong id="mgmt-template-title"></strong>
             <span class="mgmt-template-sub">Editing in place — changes are saved to the templates folder.</span>
           </div>
+          <div id="mgmt-template-new-fields" class="mgmt-template-new" hidden>
+            <div class="mgmt-new-row">
+              <label class="mgmt-new-field">Name
+                <input id="tpl-new-name" type="text" maxlength="80" placeholder="e.g. On-Call Playbook" autocomplete="off">
+              </label>
+              <span class="mgmt-new-id" aria-live="polite">ID: <code id="tpl-new-id">—</code></span>
+            </div>
+            <div class="mgmt-new-row">
+              <label class="mgmt-new-field">Prefix
+                <input id="tpl-new-prefix" type="text" maxlength="80" placeholder="Optional display prefix" autocomplete="off">
+              </label>
+              <div class="mgmt-new-color">
+                <span class="mgmt-new-color-label" id="tpl-color-label">Colour: <em>none</em></span>
+                <div id="tpl-color-grid" class="tpl-color-grid" role="radiogroup" aria-labelledby="tpl-color-label"></div>
+              </div>
+            </div>
+          </div>
           <div id="mgmt-template-frame" class="mgmt-template-frame">
             <div id="mgmt-template-container" class="mgmt-template-container"></div>
           </div>

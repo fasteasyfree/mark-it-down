@@ -212,3 +212,119 @@ func TestPatchMetaUpdatesDescription(t *testing.T) {
 		t.Errorf("after clear: description = %v", out2["description"])
 	}
 }
+
+func TestCreateDocumentStoresTemplateID(t *testing.T) {
+	srv, tplDir := newTemplateServer(t)
+	// give the template a coloured sidecar
+	sidecar := `{"prefix":"Notes","color":"#bbf7d0"}`
+	if err := os.WriteFile(filepath.Join(tplDir, "notes.md.meta.json"), []byte(sidecar), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"id":"tid-doc","title":"ID Check","template":"notes.md"}`
+	req, _ := http.NewRequest("POST", srv.URL+"/api/documents", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	// the list payload carries templateId and the resolved templateColor
+	req2, _ := http.NewRequest("GET", srv.URL+"/api/documents", nil)
+	req2.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+	var list struct {
+		Documents []map[string]any `json:"documents"`
+	}
+	json.NewDecoder(resp2.Body).Decode(&list)
+	var found map[string]any
+	for _, d := range list.Documents {
+		if d["id"] == "tid-doc" {
+			found = d
+		}
+	}
+	if found == nil {
+		t.Fatal("document not in list")
+	}
+	if found["templateId"] != "notes.md" {
+		t.Errorf("templateId = %v", found["templateId"])
+	}
+	if found["templateColor"] != "#bbf7d0" {
+		t.Errorf("templateColor = %v", found["templateColor"])
+	}
+	// and the single-document payload carries both as well
+	req3, _ := http.NewRequest("GET", srv.URL+"/api/documents/tid-doc", nil)
+	req3.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp3, err := http.DefaultClient.Do(req3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp3.Body.Close()
+	var doc map[string]any
+	json.NewDecoder(resp3.Body).Decode(&doc)
+	if doc["templateId"] != "notes.md" {
+		t.Errorf("get templateId = %v", doc["templateId"])
+	}
+	if doc["templateColor"] != "#bbf7d0" {
+		t.Errorf("get templateColor = %v", doc["templateColor"])
+	}
+}
+
+func TestCreateDocumentNoTemplateHasNoTemplateFields(t *testing.T) {
+	srv, _ := newTemplateServer(t)
+	body := `{"id":"plain-doc","title":"Plain"}`
+	req, _ := http.NewRequest("POST", srv.URL+"/api/documents", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	req2, _ := http.NewRequest("GET", srv.URL+"/api/documents", nil)
+	req2.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+	var list struct {
+		Documents []map[string]any `json:"documents"`
+	}
+	json.NewDecoder(resp2.Body).Decode(&list)
+	for _, d := range list.Documents {
+		if d["id"] == "plain-doc" {
+			if _, ok := d["templateId"]; ok {
+				t.Errorf("templateId should be absent: %v", d["templateId"])
+			}
+			if _, ok := d["templateColor"]; ok {
+				t.Errorf("templateColor should be absent: %v", d["templateColor"])
+			}
+			return
+		}
+	}
+	t.Fatal("document not in list")
+}
+
+func TestTemplatesListIncludesDisplayName(t *testing.T) {
+	srv, tplDir := newTemplateServer(t)
+	if err := os.WriteFile(filepath.Join(tplDir, "notes.md.meta.json"), []byte(`{"name":"Meeting Notes"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := getTemplates(t, srv.URL+"/api/templates")
+	tpls, _ := out["templates"].([]any)
+	if len(tpls) != 1 {
+		t.Fatalf("templates = %v", out["templates"])
+	}
+	tpl, _ := tpls[0].(map[string]any)
+	if tpl["displayName"] != "Meeting Notes" {
+		t.Errorf("displayName = %v", tpl["displayName"])
+	}
+}

@@ -14,6 +14,7 @@ type Doc struct {
 	Title          string
 	Description    string
 	TemplatePrefix string
+	TemplateID     string
 	Authors        []string
 	Tags           []string
 	CreatedAt      string // ISO-ish, compared lexicographically

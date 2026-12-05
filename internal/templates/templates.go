@@ -15,16 +15,39 @@ import (
 
 // Template describes one available template. Name is the file name
 // (e.g. "notes.md"); Label is the display name (file name without extension).
-// Snippet is a short plain-text excerpt of the template body; ModTime is the
-// file modification time in "2006-01-02 15:04:05" form (empty when unavailable).
-// Prefix is the (optional) display prefix frozen into documents created from
-// this template — empty when the template has no sidecar metadata.
+// DisplayName is the friendly name stored in the sidecar metadata (empty when
+// unset — Label is the fallback). Snippet is a short plain-text excerpt of the
+// template body; ModTime is the file modification time in "2006-01-02 15:04:05"
+// form (empty when unavailable). Prefix is the (optional) display prefix frozen
+// into documents created from this template — empty when the template has no
+// sidecar metadata. Color is the (optional) pastel hex colour (#rrggbb) used
+// for the template avatar / list accent — empty when unset.
 type Template struct {
-	Name    string `json:"name"`
-	Label   string `json:"label"`
-	Snippet string `json:"snippet"`
-	ModTime string `json:"modTime"`
-	Prefix  string `json:"prefix"`
+	Name        string `json:"name"`
+	Label       string `json:"label"`
+	DisplayName string `json:"displayName"`
+	Snippet     string `json:"snippet"`
+	ModTime     string `json:"modTime"`
+	Prefix      string `json:"prefix"`
+	Color       string `json:"color"`
+}
+
+// Sidecar holds the optional per-template metadata stored next to the
+// template file as "<name>.md.meta.json". Name is the friendly template name
+// (shown in dropdowns); Prefix is the frozen display prefix; Color is the
+// pastel accent colour.
+type Sidecar struct {
+	Name   string `json:"name,omitempty"`
+	Prefix string `json:"prefix,omitempty"`
+	Color  string `json:"color,omitempty"`
+}
+
+// colorRe validates #rrggbb hex colours.
+var colorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// ValidColor reports whether s is a valid #rrggbb hex colour.
+func ValidColor(s string) bool {
+	return colorRe.MatchString(strings.TrimSpace(s))
 }
 
 var (
@@ -89,7 +112,10 @@ func List(dir string) ([]Template, error) {
 		if data, err := os.ReadFile(path); err == nil {
 			t.Snippet = snippetFor(string(data))
 		}
-		t.Prefix = Prefix(dir, e.Name())
+		sc := Meta(dir, e.Name())
+		t.Prefix = sc.Prefix
+		t.Color = sc.Color
+		t.DisplayName = sc.Name
 		if st, err := e.Info(); err == nil {
 			t.ModTime = st.ModTime().Format("2006-01-02 15:04:05")
 		}
@@ -133,26 +159,71 @@ func Resolve(dir, name string) (string, error) {
 	return cleanPath, nil
 }
 
-// Prefix reads the template's prefix from its sidecar metadata file
-// (<name>.meta.json, e.g. "notes.md.meta.json"). A missing or unreadable file
-// simply yields an empty prefix — the prefix is an optional courtesy, never
-// required. The prefix is stored verbatim (no markdown processing).
-func Prefix(dir, name string) string {
+// Meta reads the template's sidecar metadata file (<name>.md.meta.json, e.g.
+// "notes.md.meta.json"). A missing, unreadable or corrupt file simply yields
+// the zero Sidecar — the metadata is an optional courtesy, never required.
+// The values are stored verbatim (no markdown processing).
+func Meta(dir, name string) Sidecar {
+	var sc Sidecar
 	if !validName(name) {
-		return ""
+		return sc
 	}
 	path := filepath.Join(dir, name+".meta.json")
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return ""
+		return sc
 	}
-	var meta struct {
+	var raw struct {
+		Name   string `json:"name"`
 		Prefix string `json:"prefix"`
+		Color  string `json:"color"`
 	}
-	if err := json.Unmarshal(data, &meta); err != nil {
-		return ""
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return sc
 	}
-	return strings.TrimSpace(meta.Prefix)
+	sc.Name = strings.TrimSpace(raw.Name)
+	sc.Prefix = strings.TrimSpace(raw.Prefix)
+	if c := strings.TrimSpace(raw.Color); ValidColor(c) {
+		sc.Color = strings.ToLower(c)
+	}
+	return sc
+}
+
+// Prefix reads the template's prefix from its sidecar metadata file.
+// Deprecated in favour of Meta; kept for callers that only need the prefix.
+func Prefix(dir, name string) string {
+	return Meta(dir, name).Prefix
+}
+
+// WriteMeta writes the template's sidecar metadata file. All values are
+// optional; when all are empty the sidecar is removed (if present) so no
+// stale metadata lingers.
+func WriteMeta(dir, fileName, displayName, prefix, color string) error {
+	if !validName(fileName) {
+		return fmt.Errorf("invalid template name %q", fileName)
+	}
+	displayName = strings.TrimSpace(displayName)
+	prefix = strings.TrimSpace(prefix)
+	color = strings.TrimSpace(color)
+	if color != "" && !ValidColor(color) {
+		return fmt.Errorf("invalid colour %q (expected #rrggbb)", color)
+	}
+	path := filepath.Join(dir, fileName+".meta.json")
+	if displayName == "" && prefix == "" && color == "" {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove template metadata %q: %w", fileName, err)
+		}
+		return nil
+	}
+	data, err := json.MarshalIndent(Sidecar{Name: displayName, Prefix: prefix, Color: strings.ToLower(color)}, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode template metadata: %w", err)
+	}
+	data = append(data, '\n')
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return fmt.Errorf("write template metadata %q: %w", fileName, err)
+	}
+	return nil
 }
 
 // Load reads and returns the content of the named template.
@@ -172,8 +243,21 @@ func Load(dir, name string) (string, error) {
 // the next available "untitled-N.md" file name is chosen. An existing file is
 // never overwritten.
 func Create(dir, name, content string) (string, error) {
+	return CreateWithMeta(dir, name, content, "", "", "")
+}
+
+// CreateWithMeta is Create plus the optional sidecar metadata (friendly
+// name, display prefix + pastel colour) written next to the new template
+// file. The colour must be a #rrggbb hex string when non-empty. If the file
+// write or the metadata write fails, the partially created template is
+// removed again.
+func CreateWithMeta(dir, name, content, displayName, prefix, color string) (string, error) {
 	if strings.TrimSpace(content) == "" {
 		return "", fmt.Errorf("template content must not be empty")
+	}
+	color = strings.TrimSpace(color)
+	if color != "" && !ValidColor(color) {
+		return "", fmt.Errorf("invalid colour %q (expected #rrggbb)", color)
 	}
 	if name == "" {
 		for i := 1; ; i++ {
@@ -183,6 +267,11 @@ func Create(dir, name, content string) (string, error) {
 				break
 			}
 		}
+	}
+	// Tolerate a name given without the extension (the management page
+	// derives the slug and shows "slug.md"; the extension is implied).
+	if !strings.HasSuffix(strings.ToLower(name), ".md") {
+		name += ".md"
 	}
 	if !validName(name) {
 		return "", fmt.Errorf("invalid template name %q", name)
@@ -196,7 +285,33 @@ func Create(dir, name, content string) (string, error) {
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		return "", fmt.Errorf("write template %q: %w", name, err)
 	}
+	if err := WriteMeta(dir, name, displayName, prefix, color); err != nil {
+		os.Remove(path)
+		return "", err
+	}
 	return name, nil
+}
+
+// Delete removes the named template file together with its sidecar metadata
+// file (when present). Documents created from the template are unaffected —
+// their content was copied at creation time and their frozen metadata keeps
+// working; only the live colour/prefix lookups stop resolving.
+func Delete(dir, name string) error {
+	path, err := Resolve(dir, name)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("template %q not found", name)
+		}
+		return fmt.Errorf("delete template %q: %w", name, err)
+	}
+	metaPath := filepath.Join(dir, name+".meta.json")
+	if err := os.Remove(metaPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("delete template metadata %q: %w", name, err)
+	}
+	return nil
 }
 
 // Save overwrites the named template file with the given content. The file

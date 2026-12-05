@@ -176,3 +176,119 @@ func TestPrefixReadsSidecarMeta(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestCreateWithMetaWritesSidecar(t *testing.T) {
+	dir := t.TempDir()
+	name, err := CreateWithMeta(dir, "playbook.md", "# Playbook\n", "On-Call Playbook", "On-Call", "#f6d6e8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "playbook.md" {
+		t.Fatalf("name = %q", name)
+	}
+	sc := Meta(dir, "playbook.md")
+	if sc.Name != "On-Call Playbook" {
+		t.Fatalf("name = %q", sc.Name)
+	}
+	if sc.Prefix != "On-Call" {
+		t.Fatalf("prefix = %q", sc.Prefix)
+	}
+	if sc.Color != "#f6d6e8" {
+		t.Fatalf("color = %q", sc.Color)
+	}
+	// List surfaces all three fields
+	list, err := List(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].DisplayName != "On-Call Playbook" || list[0].Prefix != "On-Call" || list[0].Color != "#f6d6e8" {
+		t.Fatalf("list = %+v", list)
+	}
+}
+
+func TestCreateWithMetaRejectsBadColor(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := CreateWithMeta(dir, "x.md", "# x\n", "", "p", "not-a-colour"); err == nil {
+		t.Fatal("expected error for invalid colour")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "x.md")); !os.IsNotExist(err) {
+		t.Fatal("template file should not exist after rejected create")
+	}
+	// valid colours pass
+	if _, err := CreateWithMeta(dir, "x.md", "# x\n", "", "", "#ABC09f"); err != nil {
+		t.Fatal(err)
+	}
+	if got := Meta(dir, "x.md").Color; got != "#abc09f" {
+		t.Fatalf("color = %q (expected lower-cased)", got)
+	}
+}
+
+func TestWriteMetaClearsWhenEmpty(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "n.md"), []byte("# n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteMeta(dir, "n.md", "", "P", "#123456"); err != nil {
+		t.Fatal(err)
+	}
+	if Meta(dir, "n.md").Color == "" {
+		t.Fatal("expected colour to be stored")
+	}
+	if err := WriteMeta(dir, "n.md", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "n.md.meta.json")); !os.IsNotExist(err) {
+		t.Fatal("sidecar should be removed when both values are empty")
+	}
+	if sc := Meta(dir, "n.md"); sc.Prefix != "" || sc.Color != "" {
+		t.Fatalf("meta = %+v", sc)
+	}
+}
+
+func TestMetaIgnoresInvalidColorInSidecar(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "n.md"), []byte("# n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "n.md.meta.json"), []byte(`{"prefix":"P","color":"rainbow"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sc := Meta(dir, "n.md")
+	if sc.Prefix != "P" {
+		t.Fatalf("prefix = %q", sc.Prefix)
+	}
+	if sc.Color != "" {
+		t.Fatalf("invalid colour should be ignored, got %q", sc.Color)
+	}
+}
+
+func TestDeleteRemovesTemplateAndSidecar(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := CreateWithMeta(dir, "gone.md", "# Gone\n", "Gone Template", "G", "#bbf7d0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Delete(dir, "gone.md"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "gone.md")); !os.IsNotExist(err) {
+		t.Fatal("template file should be gone")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "gone.md.meta.json")); !os.IsNotExist(err) {
+		t.Fatal("sidecar should be gone")
+	}
+	// deleting again reports not found
+	if err := Delete(dir, "gone.md"); err == nil {
+		t.Fatal("expected error deleting missing template")
+	}
+	// template without a sidecar deletes fine too
+	if err := os.WriteFile(filepath.Join(dir, "bare.md"), []byte("# bare\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Delete(dir, "bare.md"); err != nil {
+		t.Fatal(err)
+	}
+	// traversal is refused
+	if err := Delete(dir, "../evil.md"); err == nil {
+		t.Fatal("expected error for traversal")
+	}
+}

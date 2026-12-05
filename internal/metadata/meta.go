@@ -36,6 +36,10 @@ type Meta struct {
 	// TemplatePrefix is the prefix frozen in when the document was created
 	// from a template that had one. Never user-editable.
 	TemplatePrefix string `json:"templatePrefix,omitempty"`
+	// TemplateID is the name of the template the document was created from
+	// (e.g. "notes.md"); empty for documents not created from a template.
+	// Used to look up the template's colour for homepage avatars/accents.
+	TemplateID string `json:"templateId,omitempty"`
 }
 
 // UnmarshalJSON tolerates empty strings ("" or null) for the lock timestamps

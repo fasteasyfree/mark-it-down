@@ -417,7 +417,8 @@ func (h *Handlers) handleMgmtTemplateGet(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"name": name, "label": strings.TrimSuffix(name, filepath.Ext(name)), "content": content})
+	sc := templates.Meta(dir, name)
+	writeJSON(w, http.StatusOK, map[string]any{"name": name, "label": strings.TrimSuffix(name, filepath.Ext(name)), "displayName": sc.Name, "content": content, "prefix": sc.Prefix, "color": sc.Color})
 }
 
 // handleMgmtTemplateSave handles PUT /api/management/templates/{name} —
@@ -456,7 +457,8 @@ func (h *Handlers) handleMgmtTemplateSave(w http.ResponseWriter, r *http.Request
 }
 
 // handleMgmtTemplatesCreate handles POST /api/management/templates — creates
-// a new template file (auto-named when omitted) with the supplied content.
+// a new template file (auto-named when omitted) with the supplied content,
+// plus the optional sidecar metadata (display prefix + pastel colour).
 func (h *Handlers) handleMgmtTemplatesCreate(w http.ResponseWriter, r *http.Request) {
 	if !h.mgmtRequired(w, r) {
 		return
@@ -467,20 +469,52 @@ func (h *Handlers) handleMgmtTemplatesCreate(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var body struct {
-		Name    string `json:"name"`
-		Content string `json:"content"`
+		Name        string `json:"name"`
+		Content     string `json:"content"`
+		DisplayName string `json:"displayName"`
+		Prefix      string `json:"prefix"`
+		Color       string `json:"color"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 		return
 	}
-	name, err := templates.Create(dir, body.Name, body.Content)
+	name, err := templates.CreateWithMeta(dir, body.Name, body.Content, body.DisplayName, body.Prefix, body.Color)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	h.logAction(r, "template created: %s", name)
-	writeJSON(w, http.StatusCreated, map[string]any{"name": name, "label": strings.TrimSuffix(name, filepath.Ext(name)), "created": true})
+	writeJSON(w, http.StatusCreated, map[string]any{"name": name, "label": strings.TrimSuffix(name, filepath.Ext(name)), "displayName": strings.TrimSpace(body.DisplayName), "prefix": strings.TrimSpace(body.Prefix), "color": strings.ToLower(strings.TrimSpace(body.Color)), "created": true})
+}
+
+// handleMgmtTemplateDelete handles DELETE /api/management/templates/{name} —
+// removes the template file together with its sidecar metadata (admin-only).
+// Documents created from the template are unaffected.
+func (h *Handlers) handleMgmtTemplateDelete(w http.ResponseWriter, r *http.Request, parts []string) {
+	if !h.mgmtRequired(w, r) {
+		return
+	}
+	if len(parts) != 3 {
+		writeError(w, http.StatusBadRequest, "expected /api/management/templates/{name}")
+		return
+	}
+	dir, err := h.templatesDir()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	name := parts[2]
+	if err := templates.Delete(dir, name); err != nil {
+		status := http.StatusUnprocessableEntity
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		writeError(w, status, err.Error())
+		return
+	}
+	h.logAction(r, "template deleted: %s", name)
+	writeJSON(w, http.StatusOK, map[string]any{"name": name, "deleted": true})
 }
 
 // handleManagement routes /api/management/*.
@@ -512,6 +546,10 @@ func (h *Handlers) handleManagement(w http.ResponseWriter, r *http.Request, part
 		}
 		if r.Method == http.MethodPut {
 			h.handleMgmtTemplateSave(w, r, parts)
+			return
+		}
+		if r.Method == http.MethodDelete {
+			h.handleMgmtTemplateDelete(w, r, parts)
 			return
 		}
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")

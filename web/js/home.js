@@ -131,6 +131,13 @@
     return prefix ? `${prefix}: ${desc}` : desc;
   }
 
+  // Template avatar/accent colour — resolved server-side by looking the
+  // document's template ID up in the template's sidecar metadata.
+  function templateColor(doc) {
+    return (doc && typeof doc.templateColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(doc.templateColor))
+      ? doc.templateColor : '';
+  }
+
   // --- recently-worked-on section ---
   function renderRecent(allDocs) {
     const section = els.recentSection;
@@ -150,6 +157,8 @@
       a.href = `/document.html?id=${encodeURIComponent(entry.id)}`;
       const thumb = el('span', 'recent-thumb', (entry.title || entry.id || '?').trim()[0].toUpperCase());
       thumb.setAttribute('aria-hidden', 'true');
+      const tColor = templateColor(doc);
+      if (tColor) thumb.style.background = tColor;
       const meta = el('span', 'recent-meta');
       const title = el('span', 'recent-title', doc ? (doc.title || doc.id) : (entry.title || entry.id));
       title.title = entry.title || entry.id;
@@ -167,6 +176,7 @@
       const preview = el('span', 'recent-preview');
       preview.setAttribute('aria-hidden', 'true');
       const previewThumb = el('span', 'recent-preview-thumb', (entry.title || entry.id || '?').trim()[0].toUpperCase());
+      if (tColor) previewThumb.style.background = tColor;
       const previewBody = el('span', 'recent-preview-body');
       previewBody.appendChild(el('span', 'recent-preview-title', doc ? (doc.title || doc.id) : (entry.title || entry.id)));
       const rDesc = displayDescription(doc);
@@ -277,6 +287,12 @@
       a.className = 'doc-card';
       a.href = `/document.html?id=${encodeURIComponent(doc.id)}`;
       if (doc.lockedBy) a.classList.add('locked-other');
+      // Template accent: a thick left border in the template's colour.
+      const dColor = templateColor(doc);
+      if (dColor) {
+        a.classList.add('doc-card-accent');
+        a.style.borderLeftColor = dColor;
+      }
 
       const title = document.createElement('span');
       title.className = 'doc-title';

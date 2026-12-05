@@ -183,7 +183,9 @@
         for (const t of list) {
           const opt = document.createElement('option');
           opt.value = t.name;
-          opt.textContent = t.label || t.name;
+          // Prefer the friendly name from the template's sidecar metadata;
+          // fall back to the file-based label for older templates.
+          opt.textContent = t.displayName || t.label || t.name;
           if (t.name === defaultName) {
             matched = true;
             opt.selected = true;

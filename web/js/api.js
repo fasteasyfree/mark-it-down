@@ -216,7 +216,17 @@ Api.management = {
   saveTemplate(name, content) {
     return Api.request(`/api/management/templates/${encodeURIComponent(name)}`, { method: 'PUT', json: true, body: JSON.stringify({ content }) });
   },
-  createTemplate(content) {
-    return Api.request('/api/management/templates', { method: 'POST', json: true, body: JSON.stringify({ content }) });
+  createTemplate(content, meta) {
+    const body = { content };
+    if (meta) {
+      if (meta.name) body.name = meta.name;
+      if (meta.displayName) body.displayName = meta.displayName;
+      if (meta.prefix) body.prefix = meta.prefix;
+      if (meta.color) body.color = meta.color;
+    }
+    return Api.request('/api/management/templates', { method: 'POST', json: true, body: JSON.stringify(body) });
+  },
+  deleteTemplate(name) {
+    return Api.request(`/api/management/templates/${encodeURIComponent(name)}`, { method: 'DELETE' });
   },
 };

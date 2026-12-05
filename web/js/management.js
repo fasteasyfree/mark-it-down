@@ -19,6 +19,12 @@
     templateContainer: $('#mgmt-template-container'),
     templateSave: $('#mgmt-template-save'),
     templateCancel: $('#mgmt-template-cancel'),
+    tplNewFields: $('#mgmt-template-new-fields'),
+    tplNewName: $('#tpl-new-name'),
+    tplNewId: $('#tpl-new-id'),
+    tplNewPrefix: $('#tpl-new-prefix'),
+    tplColorGrid: $('#tpl-color-grid'),
+    tplColorLabel: $('#tpl-color-label'),
     form: $('#mgmt-config-form'),
     apply: $('#mgmt-apply'),
     reload: $('#mgmt-reload'),
@@ -255,12 +261,102 @@
   let currentTemplate = null;  // name of the template currently being edited
   let editingNew = false;      // true when the editor is being used to create a new template
 
+  // Pastel palette for the new-template colour picker (nine hue families,
+  // six shades each). The selected value is stored in the template's sidecar
+  // metadata file and used for the homepage avatar / list accent.
+  const PASTEL_COLORS = [
+    '#f8c8dc', '#f4b8c1', '#e8a0bf', '#f6d6e8', '#fbcfe8', '#f9a8d4',
+    '#fda4af', '#fecaca', '#ffcab1', '#fcd5ce', '#f8ad9f', '#ffb3a7',
+    '#fed7aa', '#ffd6a5', '#ffe4b5', '#fde2c8', '#fbc49d', '#ffdab9',
+    '#fef08a', '#fdf6b2', '#fcf4a3', '#fff3b0', '#fde68a', '#fdfd96',
+    '#bbf7d0', '#b9fbc0', '#c1e1c1', '#d9f2d4', '#a7f3d0', '#b5ead7',
+    '#c7f9cc', '#b8e8e0', '#cbf1f5', '#caf0f8', '#a3e4d7', '#b2ecdf',
+    '#bae6fd', '#bfdbfe', '#a2d2ff', '#bde0fe', '#cfe1fd', '#add8e6',
+    '#c7d2fe', '#ddd6fe', '#e0c3fc', '#d0bfff',
+    '#e9d5ff', '#e4c1f9', '#d8bfd8', '#eec6fb', '#cdb4db', '#d6b3ff',
+  ];
+  let selectedColor = '';  // '' = no colour chosen
+
+  // Derive the template file ID (slug) from the human-friendly name.
+  function slugifyTemplateName(name) {
+    return String(name || '')
+      .toLowerCase()
+      .replace(/['’]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60);
+  }
+
+  function refreshNewTemplateId() {
+    if (!els.tplNewId) return;
+    const slug = slugifyTemplateName(els.tplNewName ? els.tplNewName.value : '');
+    els.tplNewId.textContent = slug ? `${slug}.md` : '\u2014';
+  }
+
+  function refreshColorLabel() {
+    if (!els.tplColorLabel) return;
+    els.tplColorLabel.innerHTML = '';
+    els.tplColorLabel.appendChild(document.createTextNode('Colour: '));
+    const em = document.createElement(selectedColor ? 'code' : 'em');
+    em.textContent = selectedColor || 'none';
+    els.tplColorLabel.appendChild(em);
+  }
+
+  function buildColorGrid() {
+    const grid = els.tplColorGrid;
+    if (!grid || grid.childElementCount) return;
+    // "no colour" swatch first
+    const none = document.createElement('button');
+    none.type = 'button';
+    none.className = 'tpl-color-swatch tpl-color-none';
+    none.title = 'No colour';
+    none.setAttribute('role', 'radio');
+    none.setAttribute('aria-checked', 'false');
+    none.dataset.color = '';
+    none.addEventListener('click', () => selectColor(''));
+    grid.appendChild(none);
+    for (const c of PASTEL_COLORS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tpl-color-swatch';
+      b.style.background = c;
+      b.title = c;
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', 'false');
+      b.dataset.color = c;
+      b.addEventListener('click', () => selectColor(c));
+      grid.appendChild(b);
+    }
+  }
+
+  function selectColor(c) {
+    selectedColor = c;
+    if (els.tplColorGrid) {
+      for (const b of els.tplColorGrid.children) {
+        const on = (b.dataset.color || '') === c;
+        b.classList.toggle('is-selected', on);
+        b.setAttribute('aria-checked', on ? 'true' : 'false');
+      }
+    }
+    refreshColorLabel();
+  }
+
+  function resetNewTemplateFields() {
+    if (els.tplNewName) els.tplNewName.value = '';
+    if (els.tplNewPrefix) els.tplNewPrefix.value = '';
+    refreshNewTemplateId();
+    selectColor('');
+  }
+
+  if (els.tplNewName) els.tplNewName.addEventListener('input', refreshNewTemplateId);
+
   function closeTemplateEditor() {
     try { if (typeof Editor !== 'undefined') Editor.destroy(); } catch (_) {}
     currentTemplate = null;
     editingNew = false;
     if (els.templateSave) { els.templateSave.textContent = 'Save'; els.templateSave.disabled = false; }
     if (els.newTemplate) els.newTemplate.disabled = false;
+    if (els.tplNewFields) els.tplNewFields.hidden = true;
     if (els.templateEditor) els.templateEditor.hidden = true;
     if (els.templates) els.templates.hidden = false;
   }
@@ -274,16 +370,22 @@
       return;
     }
     for (const t of templates) {
+      // The friendly name from the sidecar wins; the file-based label is the
+      // fallback for templates without one.
+      const title = t.displayName || t.label || t.name;
+      const wrap = el('div', 'mgmt-template-wrap');
+
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'recent-card mgmt-template-card';
-      card.setAttribute('aria-label', `Edit template ${t.label || t.name}`);
+      card.setAttribute('aria-label', `Edit template ${title}`);
 
-      const thumb = el('span', 'recent-thumb', (t.label || t.name || '?').trim()[0].toUpperCase());
+      const thumb = el('span', 'recent-thumb', (title || '?').trim()[0].toUpperCase());
       thumb.setAttribute('aria-hidden', 'true');
+      if (t.color) thumb.style.background = t.color;
 
       const meta = el('span', 'recent-meta');
-      meta.appendChild(el('span', 'recent-title', t.label || t.name));
+      meta.appendChild(el('span', 'recent-title', title));
       meta.appendChild(el('span', 'recent-date', t.name));
 
       card.appendChild(thumb);
@@ -292,9 +394,13 @@
       // hover preview — same visual pattern as the homepage cards
       const preview = el('span', 'recent-preview');
       preview.setAttribute('aria-hidden', 'true');
-      preview.appendChild(el('span', 'recent-preview-thumb', (t.label || t.name || '?').trim()[0].toUpperCase()));
+      const previewThumb = el('span', 'recent-preview-thumb', (title || '?').trim()[0].toUpperCase());
+      if (t.color) previewThumb.style.background = t.color;
       const previewBody = el('span', 'recent-preview-body');
-      previewBody.appendChild(el('span', 'recent-preview-title', t.label || t.name));
+      previewBody.appendChild(el('span', 'recent-preview-title', title));
+      if (t.prefix) {
+        previewBody.appendChild(el('span', 'recent-preview-snippet', `Prefix: ${t.prefix}`));
+      }
       if (t.snippet) {
         previewBody.appendChild(el('span', 'recent-preview-snippet', t.snippet));
       }
@@ -305,7 +411,38 @@
       card.appendChild(preview);
 
       card.addEventListener('click', () => openTemplateEditor(t.name, t.label));
-      list.appendChild(card);
+
+      // delete button — sits outside the card button (no nested buttons)
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'tpl-delete-btn';
+      del.title = `Delete template ${title}`;
+      del.setAttribute('aria-label', `Delete template ${title}`);
+      del.textContent = '\u00d7';
+      del.addEventListener('click', (evt) => {
+        evt.stopPropagation();
+        deleteTemplateFlow(t, del);
+      });
+
+      wrap.appendChild(card);
+      wrap.appendChild(del);
+      list.appendChild(wrap);
+    }
+  }
+
+  async function deleteTemplateFlow(t, btn) {
+    const title = t.displayName || t.label || t.name;
+    if (!window.confirm(`Delete template \u201c${title}\u201d (${t.name})?\n\nDocuments created from it are kept; only the template file and its metadata are removed.`)) {
+      return;
+    }
+    btn.disabled = true;
+    try {
+      await Api.management.deleteTemplate(t.name);
+      showBanner(`Template \u201c${title}\u201d deleted.`);
+      await loadTemplates();
+    } catch (err) {
+      showError('Failed to delete template: ' + err.message);
+      btn.disabled = false;
     }
   }
 
@@ -325,6 +462,7 @@
       currentTemplate = name;
       editingNew = false;
       if (els.newTemplate) els.newTemplate.disabled = true;
+      if (els.tplNewFields) els.tplNewFields.hidden = true;
       els.templates.hidden = true;
       els.templateEditor.hidden = false;
       els.templateTitle.textContent = res.label || res.name || name;
@@ -355,7 +493,10 @@
     try {
       const content = Editor.getValue();
       if (editingNew) {
-        const res = await Api.management.createTemplate(content);
+        const displayName = (els.tplNewName ? els.tplNewName.value : '').trim();
+        const name = slugifyTemplateName(displayName);
+        const prefix = (els.tplNewPrefix ? els.tplNewPrefix.value : '').trim();
+        const res = await Api.management.createTemplate(content, { name, displayName, prefix, color: selectedColor });
         showBanner(`Template “${res.name}” created.`);
         closeTemplateEditor();
         await loadTemplates();
@@ -376,6 +517,9 @@
     currentTemplate = null;
     editingNew = true;
     if (els.newTemplate) els.newTemplate.disabled = true;
+    buildColorGrid();
+    resetNewTemplateFields();
+    if (els.tplNewFields) els.tplNewFields.hidden = false;
     els.templates.hidden = true;
     els.templateEditor.hidden = false;
     els.templateTitle.textContent = 'New template';
@@ -440,31 +584,40 @@
   }
 
   // Populate the default-template dropdown from the live templates folder.
+  // All options are built off-DOM first and swapped in atomically: two
+  // concurrent calls (page load + user switch / reload) used to interleave
+  // around the await and append the same templates twice.
+  let templateOptionsSeq = 0;
   async function loadTemplateOptions(selected) {
     const select = els.fields.defaultTemplate;
     if (!select) return;
     // Preserve the currently selected value across reloads.
     const current = selected != null ? selected : select.value;
-    select.innerHTML = '<option value="">Blank (no default)</option>';
+    const seq = ++templateOptionsSeq;
+    const built = [document.createElement('option')];
+    built[0].value = '';
+    built[0].textContent = 'Blank (no default)';
     try {
       const res = await Api.listTemplates();
       for (const t of res.templates || []) {
         const opt = document.createElement('option');
         opt.value = t.name;
         opt.textContent = t.label || t.name;
-        select.appendChild(opt);
+        built.push(opt);
       }
     } catch (_) {
       // leave the dropdown with just the Blank option
     }
-    if (current && !Array.from(select.options).some((o) => o.value === current)) {
+    if (seq !== templateOptionsSeq) return; // a newer call superseded this one
+    if (current && !built.some((o) => o.value === current)) {
       // The configured default is no longer present — keep it as a disabled
       // option so the user sees it and can re-pick.
       const opt = document.createElement('option');
       opt.value = current;
       opt.textContent = `${current} (missing)`;
-      select.appendChild(opt);
+      built.push(opt);
     }
+    select.replaceChildren(...built);
     if (current) select.value = current;
   }
 

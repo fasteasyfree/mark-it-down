@@ -342,6 +342,7 @@ func (h *Handlers) searchableDocs(deleted bool) []search.Doc {
 			Title:          meta.Title,
 			Description:    meta.Description,
 			TemplatePrefix: meta.TemplatePrefix,
+			TemplateID:     meta.TemplateID,
 			Authors:        []string{meta.CreatedBy, meta.UpdatedBy},
 			Tags:           meta.Tags,
 			CreatedAt:      meta.CreatedAt.Format(time.RFC3339),
@@ -401,6 +402,7 @@ func (h *Handlers) filteredDocuments(q url.Values, deleted bool) []map[string]an
 		matching = search.TokenSearch(matching, query)
 	}
 	docs := make([]map[string]any, 0, len(matching))
+	colorCache := map[string]string{}
 	for _, d := range matching {
 		doc := map[string]any{
 			"id":        d.ID,
@@ -416,9 +418,30 @@ func (h *Handlers) filteredDocuments(q url.Values, deleted bool) []map[string]an
 		if d.TemplatePrefix != "" {
 			doc["templatePrefix"] = d.TemplatePrefix
 		}
+		if d.TemplateID != "" {
+			doc["templateId"] = d.TemplateID
+			if c := h.templateColor(d.TemplateID, colorCache); c != "" {
+				doc["templateColor"] = c
+			}
+		}
 		docs = append(docs, doc)
 	}
 	return docs
+}
+
+// templateColor resolves a template's sidecar colour (#rrggbb) for a document
+// listing, caching per template name within one call. Empty when the document
+// has no template, the template is gone, or the template has no colour.
+func (h *Handlers) templateColor(templateID string, cache map[string]string) string {
+	if templateID == "" || h.Deps.TemplatesDir == nil {
+		return ""
+	}
+	if c, ok := cache[templateID]; ok {
+		return c
+	}
+	c := templates.Meta(h.Deps.TemplatesDir.String(), templateID).Color
+	cache[templateID] = c
+	return c
 }
 
 func (h *Handlers) listDocuments(w http.ResponseWriter, r *http.Request) {
@@ -490,6 +513,7 @@ func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
 	meta.Description = strings.TrimSpace(body.Description)
 	if strings.TrimSpace(body.Template) != "" {
 		meta.TemplatePrefix = templates.Prefix(h.Deps.TemplatesDir.String(), body.Template)
+		meta.TemplateID = body.Template
 	}
 	if err := meta.Validate(h.Meta.PreApprovedTags, h.Meta.TagsPolicy); err != nil {
 		// Revert the create on invalid meta
@@ -502,7 +526,11 @@ func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.logAction(r, "document created: %s", id)
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "title": meta.Title, "description": meta.Description, "templatePrefix": meta.TemplatePrefix})
+	resp := map[string]any{"id": id, "title": meta.Title, "description": meta.Description, "templatePrefix": meta.TemplatePrefix}
+	if meta.TemplateID != "" {
+		resp["templateId"] = meta.TemplateID
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 func (h *Handlers) getDocument(w http.ResponseWriter, r *http.Request, id string) {
@@ -555,6 +583,12 @@ func (h *Handlers) getDocument(w http.ResponseWriter, r *http.Request, id string
 	}
 	if meta.TemplatePrefix != "" {
 		doc["templatePrefix"] = meta.TemplatePrefix
+	}
+	if meta.TemplateID != "" {
+		doc["templateId"] = meta.TemplateID
+		if c := h.templateColor(meta.TemplateID, map[string]string{}); c != "" {
+			doc["templateColor"] = c
+		}
 	}
 	if tempExists {
 		if info, found, err := library.TempInfo(h.Library.Root, id); err == nil && found && info != nil {

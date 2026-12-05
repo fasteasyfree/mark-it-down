@@ -492,3 +492,129 @@ func TestMgmtTemplatesCreate(t *testing.T) {
 		t.Fatalf("viewer: status = %d, want 403", resp.StatusCode)
 	}
 }
+
+func TestMgmtTemplatesCreateWithMeta(t *testing.T) {
+	srv, _, _, _, _ := testManagementServer(t)
+	body := `{"content":"# Playbook\n\nBody.\n","name":"on-call.md","prefix":"On-Call","color":"#f8c8dc"}`
+	req, _ := http.NewRequest("POST", srv.URL+"/api/management/templates", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	// the template is listed with its sidecar metadata (prefix + colour)
+	req2, _ := http.NewRequest("GET", srv.URL+"/api/management/templates", nil)
+	req2.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+	var list struct {
+		Templates []map[string]any `json:"templates"`
+	}
+	json.NewDecoder(resp2.Body).Decode(&list)
+	var found map[string]any
+	for _, tpl := range list.Templates {
+		if tpl["name"] == "on-call.md" {
+			found = tpl
+		}
+	}
+	if found == nil {
+		t.Fatal("created template not listed")
+	}
+	if found["prefix"] != "On-Call" {
+		t.Errorf("prefix = %v", found["prefix"])
+	}
+	if found["color"] != "#f8c8dc" {
+		t.Errorf("color = %v", found["color"])
+	}
+	// invalid colour is rejected
+	req3, _ := http.NewRequest("POST", srv.URL+"/api/management/templates", strings.NewReader(`{"content":"# x\n","name":"bad.md","color":"rainbow"}`))
+	req3.Header.Set("Content-Type", "application/json")
+	req3.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp3, err := http.DefaultClient.Do(req3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp3.Body.Close()
+	if resp3.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("bad colour status = %d", resp3.StatusCode)
+	}
+}
+
+func TestMgmtTemplatesDelete(t *testing.T) {
+	srv, _, _, _, _ := testManagementServer(t)
+	// create one with metadata, then delete it
+	body := `{"content":"# Temp\n\nBody.\n","name":"temp.md","displayName":"Temporary Template","color":"#bbf7d0"}`
+	req, _ := http.NewRequest("POST", srv.URL+"/api/management/templates", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create status = %d", resp.StatusCode)
+	}
+
+	// DELETE the template
+	req2, _ := http.NewRequest("DELETE", srv.URL+"/api/management/templates/temp.md", nil)
+	req2.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		t.Fatalf("delete status = %d", resp2.StatusCode)
+	}
+	// gone from the list
+	req3, _ := http.NewRequest("GET", srv.URL+"/api/management/templates", nil)
+	req3.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp3, err := http.DefaultClient.Do(req3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp3.Body.Close()
+	var list struct {
+		Templates []map[string]any `json:"templates"`
+	}
+	json.NewDecoder(resp3.Body).Decode(&list)
+	for _, tpl := range list.Templates {
+		if tpl["name"] == "temp.md" {
+			t.Fatal("deleted template still listed")
+		}
+	}
+	// deleting again → 404
+	req4, _ := http.NewRequest("DELETE", srv.URL+"/api/management/templates/temp.md", nil)
+	req4.Header.Set(auth.DevUserHeader, "admin.cara")
+	resp4, err := http.DefaultClient.Do(req4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp4.Body.Close()
+	if resp4.StatusCode != http.StatusNotFound {
+		t.Errorf("second delete status = %d", resp4.StatusCode)
+	}
+}
+
+func TestMgmtTemplatesDeleteRequiresAdmin(t *testing.T) {
+	srv, _, _, _, _ := testManagementServer(t)
+	req, _ := http.NewRequest("DELETE", srv.URL+"/api/management/templates/notes.md", nil)
+	req.Header.Set(auth.DevUserHeader, "editor.alice")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("status = %d", resp.StatusCode)
+	}
+}

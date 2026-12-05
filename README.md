@@ -116,6 +116,14 @@ main keys:
 - **Homepage pagination** — the homepage list shows a selectable page size
   (10/25/50/100, default 10, persisted per browser) with Prev/Next page
   controls; tag filtering and searching apply before pagination.
+- **Template colours** — templates can carry a pastel colour in their sidecar
+  metadata (`<name>.md.meta.json`, `{"color": "#f8c8dc"}`), chosen from a
+  pastel palette when the template is created on the management page. The
+  document records the template it was created from (`templateId`); the
+  homepage resolves the template's colour and applies it to the
+  recently-worked-on avatars and as a thick left border on the document list
+  cards. Documents without a coloured template fall back to the default
+  styling.
 - **Supplementary files** — drag-and-drop or the sidebar "Add file" button
   attaches extra files to a document (stored in `supplementary/` under a
   sanitized form of the original filename, with a numeric suffix on
@@ -130,10 +138,17 @@ main keys:
   (`utilities/rayomd`) with the option hidden when the executable is missing.
 - **Templates** — markdown templates in `templates/`; the creation form has a
   Template dropdown (Blank + each template, configured default). A template
-  may carry a display prefix via a sidecar `<name>.md.meta.json`
-  (`{"prefix": "System Process"}`); documents created from it freeze the
-  prefix into their metadata and show `prefix: description` everywhere the
-  description appears. The
+  may carry a display prefix and a pastel colour via a sidecar
+  `<name>.md.meta.json` (`{"prefix": "System Process", "color": "#f8c8dc"}`);
+  documents created from it freeze the prefix into their metadata (and record
+  the template ID for colour lookups) and show `prefix: description` wherever
+  the description appears. The management page's **+ New Template** flow has
+  Name (with a live-derived, non-editable ID/slug label), Prefix and a pastel
+  colour picker; all values are written to the sidecar file. The friendly
+  name is what the New Document template dropdown shows (falling back to the
+  file-based label for templates without one), and each template card has a
+  delete button (removes the template file + sidecar; documents created from
+  the template are kept). The
   management page lists the templates as thumbnails (same style as the
   homepage "Recently worked on" section); clicking one pops the shared Toast
   editor into the page with Save/Cancel buttons. Template editing uses the
