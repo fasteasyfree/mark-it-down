@@ -9,14 +9,7 @@
   <link rel="stylesheet" href="/vendor/font-awesome/css/all.min.css">
   <link rel="stylesheet" href="/vendor/toast-ui-editor/toastui-editor.min.css">
   <link rel="stylesheet" href="/css/app.css">
-  <script>
-  (function () {
-    var t = null;
-    try { t = localStorage.getItem('mdk-theme'); } catch (_) {}
-    if (!t) t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
-    document.documentElement.dataset.theme = t;
-  })();
-  </script>
+  <script src="/js/theme-init.js"></script>
 
   <script src="/vendor/toast-ui-editor/toastui-editor-all.min.js"></script>
 </head>
