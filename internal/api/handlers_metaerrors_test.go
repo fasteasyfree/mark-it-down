@@ -277,3 +277,95 @@ func TestExistingTagsTolerantOfPolicyViolations(t *testing.T) {
 		t.Fatalf("legacy-only tag missing from suggestions: %v", out["existingTags"])
 	}
 }
+
+// --- Round-3 P1: optimistic concurrency on commit ---
+
+func docUpdatedAt(t *testing.T, srv *httptest.Server, id, user string) string {
+	t.Helper()
+	_, out := getAs(t, srv.URL+"/api/documents/"+id, user)
+	ts, _ := out["updatedAt"].(string)
+	if ts == "" {
+		t.Fatalf("no updatedAt for %s", id)
+	}
+	return ts
+}
+
+// A stale baseUpdatedAt is rejected with 409 and nothing is written.
+func TestCommitStaleBaseRejected(t *testing.T) {
+	srv, lib, _ := newTestServer(t)
+	seedDoc(t, srv, "conc-doc")
+	folder := docFolder(t, lib, "conc-doc")
+	base := docUpdatedAt(t, srv, "conc-doc", "editor.alice")
+
+	// Someone else commits (checkout not held by anyone in this test).
+	code, _ := putAs(t, srv.URL+"/api/documents/conc-doc", `{"content":"# newer","comment":"other"}`, "editor.bob")
+	if code != http.StatusOK {
+		t.Fatalf("interloper commit: %d", code)
+	}
+	// The original editor now commits with the stale base → 409.
+	code, out := putAs(t, srv.URL+"/api/documents/conc-doc",
+		`{"content":"# mine","comment":"mine","baseUpdatedAt":"`+base+`"}`, "editor.alice")
+	if code != http.StatusConflict {
+		t.Fatalf("stale base: code=%d out=%v, want 409", code, out)
+	}
+	body, _ := os.ReadFile(filepath.Join(folder, "current.md"))
+	if string(body) != "# newer" {
+		t.Fatalf("current.md was overwritten despite 409: %q", body)
+	}
+}
+
+// A matching (or absent — grace release) base commits normally.
+func TestCommitCurrentOrAbsentBaseAllowed(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	seedDoc(t, srv, "conc-ok")
+	base := docUpdatedAt(t, srv, "conc-ok", "editor.alice")
+
+	code, _ := putAs(t, srv.URL+"/api/documents/conc-ok",
+		`{"content":"# v2","comment":"c","baseUpdatedAt":"`+base+`"}`, "editor.alice")
+	if code != http.StatusOK {
+		t.Fatalf("current base: %d", code)
+	}
+	// absent base still allowed (one-release grace)
+	code, _ = putAs(t, srv.URL+"/api/documents/conc-ok",
+		`{"content":"# v3","comment":"c"}`, "editor.alice")
+	if code != http.StatusOK {
+		t.Fatalf("absent base: %d", code)
+	}
+}
+
+// Malformed baseUpdatedAt is a 400.
+func TestCommitMalformedBaseRejected(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	seedDoc(t, srv, "conc-bad")
+	code, _ := putAs(t, srv.URL+"/api/documents/conc-bad",
+		`{"content":"# x","comment":"c","baseUpdatedAt":"not-a-date"}`, "editor.alice")
+	if code != http.StatusBadRequest {
+		t.Fatalf("malformed base: %d, want 400", code)
+	}
+}
+
+// The review's exact scenario: A checks out, releases; B commits; A
+// re-acquires (no lock held) and tries to commit the stale base → 409.
+func TestCommitStaleAfterReleaseReacquire(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	seedDoc(t, srv, "seq-doc")
+	if code, _ := postAs(t, srv.URL+"/api/documents/seq-doc/lock", "{}", "editor.alice"); code != http.StatusOK {
+		t.Fatalf("A acquire: %d", code)
+	}
+	base := docUpdatedAt(t, srv, "seq-doc", "editor.alice")
+	postAs(t, srv.URL+"/api/documents/seq-doc/lock/unlock", "{}", "editor.alice")
+
+	if code, _ := putAs(t, srv.URL+"/api/documents/seq-doc", `{"content":"# B","comment":"B"}`, "editor.bob"); code != http.StatusOK {
+		t.Fatalf("B commit: %d", code)
+	}
+	postAs(t, srv.URL+"/api/documents/seq-doc/lock/unlock", "{}", "editor.bob")
+
+	if code, _ := postAs(t, srv.URL+"/api/documents/seq-doc/lock", "{}", "editor.alice"); code != http.StatusOK {
+		t.Fatalf("A re-acquire: %d", code)
+	}
+	code, _ := putAs(t, srv.URL+"/api/documents/seq-doc",
+		`{"content":"# A stale","comment":"A","baseUpdatedAt":"`+base+`"}`, "editor.alice")
+	if code != http.StatusConflict {
+		t.Fatalf("A stale commit: %d, want 409", code)
+	}
+}

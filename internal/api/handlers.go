@@ -719,10 +719,11 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 		return
 	}
 	var body struct {
-		Content *string  `json:"content"`
-		Comment string   `json:"comment"` // required for commit (spec §5.1)
-		Title   string   `json:"title"`
-		Tags    []string `json:"tags"`
+		Content       *string  `json:"content"`
+		Comment       string   `json:"comment"` // required for commit (spec §5.1)
+		Title         string   `json:"title"`
+		Tags          []string `json:"tags"`
+		BaseUpdatedAt string   `json:"baseUpdatedAt"` // optimistic concurrency (RFC 3339)
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
@@ -760,6 +761,22 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "metadata unreadable: "+err.Error())
 		return
+	}
+	// Optimistic concurrency: when the client reports the document state it
+	// checked out from, a mismatch means someone committed in between —
+	// reject rather than silently clobber their version. Optional this
+	// release (grace); the frontend always sends it.
+	if base := strings.TrimSpace(body.BaseUpdatedAt); base != "" {
+		baseTime, perr := time.Parse(time.RFC3339, base)
+		if perr != nil {
+			writeError(w, http.StatusBadRequest, "baseUpdatedAt must be an RFC 3339 timestamp")
+			return
+		}
+		if !baseTime.UTC().Equal(meta.UpdatedAt.UTC()) {
+			writeError(w, http.StatusConflict,
+				"the document was modified since your checkout — reload before committing")
+			return
+		}
 	}
 	if body.Title != "" {
 		meta.Title = body.Title
@@ -893,9 +910,15 @@ func (h *Handlers) deleteDocument(w http.ResponseWriter, r *http.Request, id str
 		writeError(w, statusForErr(err), err.Error())
 		return
 	}
-	// Release any in-memory lock, then move the document to the trash.
+	// Release any in-memory lock, purge the scratch version, then move the
+	// document to the trash. The scratch is purged deliberately: restoring a
+	// deleted document does not bring it back (a purge failure must not
+	// block the delete — the sweeper/purge job handles leftovers).
 	if h.Deps.LockMgr != nil {
 		h.Deps.LockMgr.ForceRelease(id)
+	}
+	if err := library.PurgeTemp(h.Library.Root, id); err != nil {
+		h.logAction(r, "WARNING: scratch purge failed while deleting %s: %v", id, err)
 	}
 	if _, err := h.Library.MoveToTrash(id); err != nil {
 		writeError(w, statusForErr(err), err.Error())

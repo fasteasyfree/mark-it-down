@@ -995,6 +995,9 @@
         comment,
         title: els.titleInput.value.trim() || state.title,
       };
+      // Optimistic concurrency: the server rejects the commit when the
+      // document changed since this session checked it out (409).
+      if (state.sessionUpdatedAt) payload.baseUpdatedAt = state.sessionUpdatedAt;
       await Api.updateDocument(state.currentId, payload);
       try { await Api.purgeTemp(state.currentId); } catch (_) {}
       state.body = payload.content;
@@ -1003,6 +1006,7 @@
       state.title = payload.title;
       els.titleInput.value = payload.title;
       state.updatedAt = new Date().toISOString();
+      state.sessionUpdatedAt = state.updatedAt; // next commit bases on the new state
       setScratch('Committed', 'saved');
       els.commitComment.value = '';
       updateCommitButton();
@@ -1010,10 +1014,43 @@
       loadHistory();
     } catch (err) {
       setScratch('', '');
-      showBanner('Commit failed: ' + err.message);
+      if (err.status === 409) {
+        showCommitConflictOverlay();
+      } else {
+        showBanner('Commit failed: ' + err.message);
+      }
       updateCommitButton();
     }
   });
+
+  // The document changed since this checkout (someone else committed).
+  // The user's work is still in the scratch version — offer to keep it or
+  // discard it, then reload the committed state.
+  function showCommitConflictOverlay() {
+    showForceUnlockOverlay({
+      eyebrow: 'Checkout conflict',
+      title: 'The document was modified while you were away',
+      text: 'Someone committed a new version since you checked the document out. Your changes are still in the temporary version — download a copy to keep them, or discard them and reload the committed version.',
+      dismissable: false,
+      buttons: [
+        {
+          label: 'Keep my changes (Download & reload)',
+          primary: true,
+          onClick: async () => {
+            hideForceUnlockOverlay();
+            await downloadScratchAndPurge();
+          },
+        },
+        {
+          label: 'Discard my changes & reload',
+          onClick: async () => {
+            hideForceUnlockOverlay();
+            await purgeTempOnly();
+          },
+        },
+      ],
+    });
+  }
 
   // ---------- tags ----------
   // Pending tags are locked-in but not yet persisted (space bar or a

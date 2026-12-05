@@ -64,12 +64,14 @@ type Config struct {
 	// It is not serialized to disk.
 	RootDir string `json:"-"`
 
-	LibraryFolder             string            `json:"libraryFolder"`
-	CacheDB                   string            `json:"cacheDb"`
-	WebRoot                   string            `json:"webRoot"`
-	ListenAddr                string            `json:"listenAddr"`
-	AuthMode                  AuthMode          `json:"authMode"`
-	ExpectedGroups            map[string]string `json:"expectedGroups"`
+	LibraryFolder  string            `json:"libraryFolder"`
+	CacheDB        string            `json:"cacheDb"`
+	WebRoot        string            `json:"webRoot"`
+	ListenAddr     string            `json:"listenAddr"`
+	AuthMode       AuthMode          `json:"authMode"`
+	ExpectedGroups map[string]string `json:"expectedGroups"`
+	// IISAuth configures authMode "iis" (trusted reverse-proxy headers).
+	IISAuth                   IISAuthConfig     `json:"iisAuth"`
 	DevTestAccounts           []DevAccount      `json:"devTestAccounts"`
 	LockTTLSeconds            int               `json:"lockTTLSeconds"`
 	LockConfirmTimeoutSeconds int               `json:"lockConfirmTimeoutSeconds"`
@@ -103,6 +105,23 @@ type Config struct {
 	// section (stored in config.json; absent descriptions fall back to the
 	// built-in defaults in the management page).
 	JobDescriptions map[string]string `json:"jobDescriptions"`
+}
+
+// IISAuthConfig configures identity extraction for authMode "iis": the
+// reverse proxy (IIS with Windows Authentication + ARR) injects trusted
+// headers that this application maps to a Claim. SharedSecret proves the
+// headers came from the configured proxy and not from a client.
+type IISAuthConfig struct {
+	// UserHeader carries the authenticated identity (e.g. DOMAIN\user).
+	UserHeader string `json:"userHeader"`
+	// GroupsHeader carries semicolon-separated group names/SIDs.
+	GroupsHeader string `json:"groupsHeader"`
+	// SharedSecret is the constant-time-compared value of the proxy token
+	// header (X-Auth-Token). Required in iis mode.
+	SharedSecret string `json:"sharedSecret"`
+	// FallbackRole applies when no presented group maps to a role in
+	// expectedGroups. Empty means deny (403).
+	FallbackRole string `json:"fallbackRole"`
 }
 
 // TagsPolicy returns the effective tag policy (spec §2.3).
@@ -188,6 +207,13 @@ func (c *Config) Resolve(path string) string {
 
 // applyDefaults fills in missing values with their defaults (spec §7).
 func (c *Config) applyDefaults() {
+	// iis identity header names (documented in docs/iis-proxy.md).
+	if strings.TrimSpace(c.IISAuth.UserHeader) == "" {
+		c.IISAuth.UserHeader = "X-Auth-User"
+	}
+	if strings.TrimSpace(c.IISAuth.GroupsHeader) == "" {
+		c.IISAuth.GroupsHeader = "X-Auth-Groups"
+	}
 	if strings.TrimSpace(c.LogDirectory) == "" {
 		c.LogDirectory = "logs"
 	}
@@ -287,10 +313,30 @@ func (c *Config) validate() error {
 
 	switch c.AuthMode {
 	case AuthModeIIS:
-		// IIS claim injection is not implemented (see internal/auth); starting
-		// in this mode would run a half-unauthenticated server. Refuse until
-		// it exists.
-		return &ValidationError{Field: "authMode", Err: fmt.Errorf("authMode 'iis' is not implemented yet — use 'dev' (spec §9)")}
+		if len(c.ExpectedGroups) == 0 {
+			return &ValidationError{Field: "expectedGroups", Err: fmt.Errorf("required in iis mode (group → role mapping)")}
+		}
+		for g, role := range c.ExpectedGroups {
+			if strings.TrimSpace(g) == "" {
+				return &ValidationError{Field: "expectedGroups", Err: fmt.Errorf("group names must not be empty")}
+			}
+			switch role {
+			case "viewer", "editor", "admin":
+			default:
+				return &ValidationError{Field: fmt.Sprintf("expectedGroups[%q]", g), Err: fmt.Errorf("must be viewer|editor|admin")}
+			}
+		}
+		if strings.TrimSpace(c.IISAuth.SharedSecret) == "" {
+			return &ValidationError{Field: "iisAuth.sharedSecret", Err: fmt.Errorf("required in iis mode (proxy trust token)")}
+		}
+		if len(c.IISAuth.SharedSecret) < 16 {
+			return &ValidationError{Field: "iisAuth.sharedSecret", Err: fmt.Errorf("must be at least 16 characters")}
+		}
+		switch c.IISAuth.FallbackRole {
+		case "", "viewer", "editor", "admin":
+		default:
+			return &ValidationError{Field: "iisAuth.fallbackRole", Err: fmt.Errorf("must be empty, viewer, editor or admin")}
+		}
 	case AuthModeDev:
 		if len(c.DevTestAccounts) == 0 {
 			return &ValidationError{Field: "devTestAccounts", Err: fmt.Errorf("required in dev mode")}

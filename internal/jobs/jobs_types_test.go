@@ -8,6 +8,7 @@ import (
 
 	"github.com/mark-it-down/mark-it-down/internal/library"
 	"github.com/mark-it-down/mark-it-down/internal/locks"
+	"github.com/mark-it-down/mark-it-down/internal/logging"
 )
 
 func testLive() *Live {
@@ -118,4 +119,35 @@ func TestPruneEmptyShardsMultibyte(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "ab")); err != nil {
 		t.Fatal("non-empty shard pruned")
 	}
+}
+
+// Job-level wiring test for LogPurging (the delegated PurgeOlderThan is
+// well tested in the logging package; this covers the job itself).
+// Purging keys off the date in the filename, so plant an old-dated file.
+func TestLogPurgingJob(t *testing.T) {
+	dir := t.TempDir()
+	sysLog := logging.New(dir, "system", logging.LevelInfo)
+	sysLog.Info("today line")
+	os.WriteFile(filepath.Join(dir, "system-2020-01-01.log"), []byte("ancient\n"), 0o644)
+	live := NewLive(map[string]time.Duration{"logPurging": time.Hour}, time.Hour, 14, 30, "import")
+	j := &LogPurging{SystemLog: sysLog, ActionsLog: nil, Live: live}
+	if err := j.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "system-2020-01-01.log")); !os.IsNotExist(err) {
+		t.Fatal("ancient log not purged")
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Fatalf("expected only today's log to remain, got %d entries", len(entries))
+	}
+}
+
+func mustReadDir(t *testing.T, dir string) []os.DirEntry {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
 }

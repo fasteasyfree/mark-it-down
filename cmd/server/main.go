@@ -75,14 +75,17 @@ func main() {
 		log.Printf("developer mode: enabled (--developer-mode)")
 	}
 
-	// Dev mode safety check (spec §9)
-	if cfg.AuthMode == config.AuthModeDev {
+	// Localhost-bind safety check (spec §9) applies to BOTH modes: the app
+	// is designed to sit behind a same-host reverse proxy (IIS/ARR), never
+	// exposed directly — in iis mode a directly reachable port would defeat
+	// the proxy-token trust model.
+	{
 		host, _, err := net.SplitHostPort(cfg.ListenAddr)
 		if err != nil {
 			host = cfg.ListenAddr // no port; use the string as-is
 		}
 		if err := auth.EnsureDevMode(host); err != nil {
-			log.Fatalf("dev mode refused: %v", err)
+			log.Fatalf("refusing to bind %q: %v", cfg.ListenAddr, err)
 		}
 	}
 
@@ -207,7 +210,9 @@ func main() {
 		Tags:                   tagRegistry,
 		MaxVersionsPerDocument: maxVersions,
 		MaxSupplementaryBytes:  maxSupplementary,
-		RequireAuth:            cfg.AuthMode == config.AuthModeDev,
+		// Claims are enforced in both modes: dev via X-Dev-User, iis via the
+		// trusted reverse-proxy headers (IISMiddleware below).
+		RequireAuth: true,
 		Mgmt: &api.MgmtDeps{
 			Runner:                 runner,
 			Live:                   live,
@@ -261,7 +266,16 @@ func main() {
 	runner.RunAllNow()
 
 	var apiHandler http.Handler = http.HandlerFunc(handlers.Handle)
-	if cfg.AuthMode == config.AuthModeDev {
+	switch cfg.AuthMode {
+	case config.AuthModeIIS:
+		apiHandler = auth.IISMiddleware(auth.IISOptions{
+			UserHeader:     cfg.IISAuth.UserHeader,
+			GroupsHeader:   cfg.IISAuth.GroupsHeader,
+			SharedSecret:   cfg.IISAuth.SharedSecret,
+			ExpectedGroups: cfg.ExpectedGroups,
+			FallbackRole:   auth.Role(cfg.IISAuth.FallbackRole),
+		}, apiHandler)
+	default: // dev
 		apiHandler = auth.DevMiddleware(accounts, apiHandler)
 	}
 	srv := api.New(cfg.Resolve(cfg.WebRoot), apiHandler)

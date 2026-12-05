@@ -60,7 +60,7 @@
   // Built-in descriptions — used when config.json has no jobDescriptions entry
   // for a job (or no jobDescriptions block at all).
   const DEFAULT_JOB_DESCRIPTIONS = {
-    scanner: 'Walks the library and refreshes document health/shard state.',
+    scanner: 'Walks the library and prunes empty shard folders.',
     lockReaper: 'Releases expired checkouts and clears their persisted lock state.',
     tempSweeper: 'Removes temporary-version files older than the max temp age.',
     linkCleanup: 'Deletes images and supplementary files no longer referenced by links (any markdown version, current or historical).',

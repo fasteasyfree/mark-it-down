@@ -12,7 +12,12 @@ const Api = {
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = { message: text }; }
-    if (!res.ok) throw new Error(data?.error || data?.message || `HTTP ${res.status}`);
+    if (!res.ok) {
+      // carry the status so callers can branch on it (e.g. 409 conflicts)
+      const err = new Error(data?.error || data?.message || `HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
     return data;
   },
 

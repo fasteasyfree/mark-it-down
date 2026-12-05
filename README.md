@@ -53,9 +53,11 @@ main keys:
   (relative paths resolve against the application root). `cacheDb` is
   deprecated and ignored — the cache subsystem is unwired pending a future
   performance phase.
-- `authMode` — `dev` (injects claims from `devTestAccounts`). `iis` is
-  accepted by the schema but refused at startup until claim injection is
-  implemented (spec §9).
+- `authMode` — `dev` (injects claims from `devTestAccounts`) or `iis`
+  (trusted reverse-proxy headers injected by IIS; roles from
+  `expectedGroups` + the `iisAuth` block — see `docs/iis-proxy.md`). Both
+  modes refuse non-localhost binds: the app is meant to sit behind a
+  same-host proxy.
 - `jobIntervalsSeconds` — scanner/lock-reaper/temp-sweeper/link-cleanup/
   log-purging/deleted-purge cadences (0 disables a job). The removed
   `reconciler` and `cacheRebuilder` keys are tolerated on load and ignored.
@@ -208,6 +210,14 @@ writing anything — a rejected commit never changes `current.md` or history.
 Metadata-only edits go through `PATCH /api/documents/{id}` (no comment
 needed, no version snapshot). The temp-scratch endpoint rejects malformed
 JSON with 400 rather than treating it as empty content.
+
+Commits also support optimistic concurrency: send `baseUpdatedAt` (the
+`updatedAt` your session checked out from) and the server rejects with
+**409** when someone committed in between, so stale scratch can never
+clobber a newer version. The frontend sends it automatically and offers
+keep-or-discard choices on conflict. Deleting a document also purges its
+scratch version first — a restored document never regains an orphaned
+scratch.
 
 ## Tests
 

@@ -135,25 +135,56 @@ func TestPreApprovedWithoutTags(t *testing.T) {
 	})
 }
 
-// authMode "iis" is refused outright until claim injection is implemented —
-// even with a complete expectedGroups map.
-func TestIisModeRefused(t *testing.T) {
-	path, _ := writeValid(t)
-	data, _ := os.ReadFile(path)
-	var m map[string]any
-	jsonUnmarshal(t, data, &m)
-	m["authMode"] = "iis"
-	m["expectedGroups"] = map[string]any{"G1": "admin"}
-	delete(m, "devTestAccounts")
-	out, _ := jsonMarshal(m)
-	p := t.TempDir() + "/iis.json"
-	os.WriteFile(p, out, 0o644)
-	_, err := Load(p)
-	if err == nil {
-		t.Fatal("expected iis-mode refusal, got nil")
+// authMode "iis" is implemented (round 3, development13 P2): it requires a
+// group→role mapping and a proxy shared secret, and validates the rest.
+func TestIisModeValidation(t *testing.T) {
+	load := func(mutate func(map[string]any)) (*Config, error) {
+		path, _ := writeValid(t)
+		data, _ := os.ReadFile(path)
+		var m map[string]any
+		jsonUnmarshal(t, data, &m)
+		m["authMode"] = "iis"
+		delete(m, "devTestAccounts")
+		mutate(m)
+		out, _ := jsonMarshal(m)
+		p := t.TempDir() + "/iis.json"
+		os.WriteFile(p, out, 0o644)
+		return Load(p)
 	}
-	if !strings.Contains(err.Error(), "not implemented") {
-		t.Fatalf("unexpected error: %v", err)
+	// missing expectedGroups + secret → rejected
+	if _, err := load(func(m map[string]any) {}); err == nil {
+		t.Fatal("expected error for bare iis config")
+	}
+	// missing secret → rejected
+	if _, err := load(func(m map[string]any) {
+		m["expectedGroups"] = map[string]any{"G1": "editor"}
+	}); err == nil {
+		t.Fatal("expected error without sharedSecret")
+	}
+	// short secret → rejected
+	if _, err := load(func(m map[string]any) {
+		m["expectedGroups"] = map[string]any{"G1": "editor"}
+		m["iisAuth"] = map[string]any{"sharedSecret": "short"}
+	}); err == nil {
+		t.Fatal("expected error for short secret")
+	}
+	// bad role value → rejected
+	if _, err := load(func(m map[string]any) {
+		m["expectedGroups"] = map[string]any{"G1": "root"}
+		m["iisAuth"] = map[string]any{"sharedSecret": "0123456789abcdef"}
+	}); err == nil {
+		t.Fatal("expected error for bad group role")
+	}
+	// valid config → loads, header defaults applied
+	c, err := load(func(m map[string]any) {
+		m["expectedGroups"] = map[string]any{"MARKITDOWN\\Editors": "editor"}
+		m["iisAuth"] = map[string]any{"sharedSecret": "0123456789abcdef"}
+	})
+	if err != nil {
+		t.Fatalf("valid iis config rejected: %v", err)
+	}
+	if c.IISAuth.UserHeader != "X-Auth-User" || c.IISAuth.GroupsHeader != "X-Auth-Groups" {
+		t.Fatalf("header defaults not applied: %+v", c.IISAuth)
 	}
 }
 

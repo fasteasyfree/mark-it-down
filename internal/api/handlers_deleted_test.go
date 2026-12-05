@@ -274,3 +274,35 @@ func TestRestoreCorruptMetaStillRestores(t *testing.T) {
 		t.Fatalf("document not back in the library: %v", err)
 	}
 }
+
+// Round-3 P0a: deleting a document purges its scratch version BEFORE the
+// folder moves to __DELETED__ — a restored document must not regain an
+// orphaned scratch.
+func TestDeletePurgesScratchBeforeTrashing(t *testing.T) {
+	srv, lib, _ := newTestServer(t)
+	seedDoc(t, srv, "scratch-del")
+	if code, _ := putAs(t, srv.URL+"/api/documents/scratch-del/temp", `{"content":"orphan"}`, "editor.alice"); code != http.StatusOK {
+		t.Fatalf("seed temp: %d", code)
+	}
+	if code, _ := deleteAs(t, srv.URL+"/api/documents/scratch-del", "editor.alice"); code != http.StatusOK {
+		t.Fatalf("delete: %d", code)
+	}
+	trash := filepath.Join(lib.Root, "__DELETED__", library.ShardFor("scratch-del"), "scratch-del")
+	entries, err := os.ReadDir(filepath.Join(trash, "temp"))
+	if err != nil {
+		t.Fatalf("trash temp dir unreadable: %v", err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), "-temp.md") || strings.HasSuffix(e.Name(), "-temp.json") {
+			t.Fatalf("scratch file survived the delete: %s", e.Name())
+		}
+	}
+	// restore must show no scratch
+	if _, out := postAs(t, srv.URL+"/api/documents/scratch-del/restore", "{}", "admin.cara"); out["restored"] != true {
+		t.Fatalf("restore failed: %v", out)
+	}
+	_, doc := getAs(t, srv.URL+"/api/documents/scratch-del", "admin.cara")
+	if doc["temp"] == true {
+		t.Fatal("restored document still reports a scratch version")
+	}
+}
