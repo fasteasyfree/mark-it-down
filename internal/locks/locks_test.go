@@ -119,8 +119,8 @@ func TestConfirmByNonOwner(t *testing.T) {
 func TestReaperReleasesExpired(t *testing.T) {
 	m := New(10*time.Minute, 5*time.Minute)
 	lock := &Lock{
-		LockedBy:     "alice",
-		LockedAt:     time.Now().UTC().Add(-20 * time.Minute),
+		LockedBy:      "alice",
+		LockedAt:      time.Now().UTC().Add(-20 * time.Minute),
 		LockExpiresAt: time.Now().UTC().Add(-10 * time.Minute), // expired
 	}
 	m.InjectForTesting("doc", lock)
@@ -146,8 +146,8 @@ func TestValidateOnStartup(t *testing.T) {
 	m := New(30*time.Minute, 5*time.Minute)
 	// fresh persisted lock -> kept
 	fresh := &Lock{
-		LockedBy:     "alice",
-		LockedAt:     time.Now().UTC(),
+		LockedBy:      "alice",
+		LockedAt:      time.Now().UTC(),
 		LockExpiresAt: time.Now().UTC().Add(30 * time.Minute),
 	}
 	if kept := m.ValidateOnStartup("doc", fresh); kept == nil {
@@ -156,8 +156,8 @@ func TestValidateOnStartup(t *testing.T) {
 	m2 := New(30*time.Minute, 5*time.Minute)
 	// expired persisted lock -> dropped
 	expired := &Lock{
-		LockedBy:     "alice",
-		LockedAt:     time.Now().UTC().Add(-40 * time.Minute),
+		LockedBy:      "alice",
+		LockedAt:      time.Now().UTC().Add(-40 * time.Minute),
 		LockExpiresAt: time.Now().UTC().Add(-10 * time.Minute),
 	}
 	if kept := m2.ValidateOnStartup("doc", expired); kept != nil {

@@ -91,7 +91,7 @@ func tokens(s string) []string {
 
 // TokenSearch returns the docs whose title, first paragraph, or image
 // descriptions contain every token of q (token-presence, spec §2.8).
-// Results are sorted by descending match count (strongest first) then ID.
+// Results are sorted by ID (relevance ranking is a future feature).
 func TokenSearch(docs []Doc, q string) []Doc {
 	q = strings.ToLower(strings.TrimSpace(q))
 	if q == "" {

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestDocumentID(t *testing.T) {
@@ -103,5 +104,34 @@ func TestNewVersionTimestamp(t *testing.T) {
 	}
 	if len(ts) != 15 || ts[8] != '-' {
 		t.Fatalf("unexpected format %q", ts)
+	}
+}
+
+func TestShardForMultibyte(t *testing.T) {
+	id, err := DocumentID("a日本語")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shard := ShardFor(id)
+	if shard != string([]rune(id)[:2]) {
+		t.Fatalf("shard = %q", shard)
+	}
+	if !utf8.ValidString(shard) {
+		t.Fatalf("shard not valid UTF-8: %q", shard)
+	}
+	// End-to-end: a CJK id creates, resolves, and lists.
+	lib, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lib.Create(id, "# CJK\n"); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := lib.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != id {
+		t.Fatalf("list = %v, want [%s]", ids, id)
 	}
 }

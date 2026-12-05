@@ -89,6 +89,37 @@ func roleFromRequest(r *http.Request) auth.Role {
 	return c.Role
 }
 
+// requireActor validates that the caller holds a known identity (dev claims)
+// and at least the `min` role. Unauthenticated callers (no/invalid
+// X-Dev-User header) get 401; callers below the role floor get 403.
+// It returns the acting username for attribution.
+func (h *Handlers) requireActor(w http.ResponseWriter, r *http.Request, min auth.Role) (string, bool) {
+	c, err := auth.Guard(r, min)
+	if err != nil {
+		if _, cerr := auth.ClaimsFromRequest(r); cerr != nil {
+			writeError(w, http.StatusUnauthorized, "authentication required (select a dev account)")
+		} else {
+			writeError(w, http.StatusForbidden, err.Error())
+		}
+		return "", false
+	}
+	return c.Username, true
+}
+
+// lockConflict enforces document checkouts on content mutations: if the
+// document is checked out by another actor (and the lock has not expired),
+// the mutation is rejected with 409. Viewers are already rejected by
+// requireActor before this is reached.
+func (h *Handlers) lockConflict(w http.ResponseWriter, id, actor string) bool {
+	m := lockManager(h)
+	if lock := m.Current(id); lock != nil && lock.LockedBy != actor && !m.IsExpired(id) {
+		writeError(w, http.StatusConflict,
+			fmt.Sprintf("document is checked out by %s (expires %s)", lock.LockedBy, lock.LockExpiresAt.Format(time.RFC3339)))
+		return false
+	}
+	return true
+}
+
 // Deps are the services handlers depend on (injected by cmd/server).
 type Deps struct {
 	Library *library.Library
@@ -120,6 +151,11 @@ type Deps struct {
 	// MaxSupplementaryBytes is the live cap on a single supplementary upload
 	// (bytes). nil = package default (25 MiB).
 	MaxSupplementaryBytes *atomic.Int64
+	// RequireAuth turns on claim enforcement: when true, every /api request
+	// except /api/health and /api/auth/* must carry valid dev claims, and
+	// mutating endpoints additionally require the appropriate role. Dev mode
+	// sets this; IIS mode (claims injected by the web server) leaves it false.
+	RequireAuth bool
 }
 
 // MetaService wraps metadata load/save for a document (injected).
@@ -145,6 +181,16 @@ func (h *Handlers) Handle(w http.ResponseWriter, r *http.Request) {
 	if path == "/health" && r.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
+	}
+
+	// Claim gate: in auth-enforcing mode every other endpoint requires a
+	// known identity (the user-switcher endpoints under /api/auth stay open
+	// so the switcher itself can load before an account is chosen).
+	if h.Deps.RequireAuth && parts[0] != "auth" {
+		if _, err := auth.ClaimsFromRequest(r); err != nil {
+			writeError(w, http.StatusUnauthorized, "authentication required (select a dev account)")
+			return
+		}
 	}
 
 	// GET /api/templates — available markdown templates + configured default
@@ -314,27 +360,27 @@ func (h *Handlers) searchableDocs(deleted bool) []search.Doc {
 		if err != nil {
 			continue
 		}
-		meta, err := metadata.Load(folder, h.Meta.PreApprovedTags, h.Meta.TagsPolicy)
+		// Tolerant load: documents must stay searchable even when their tags
+		// predate a policy change; only unreadable metadata skips a document.
+		meta, err := metadata.LoadTolerant(folder)
 		if err != nil {
 			continue
 		}
 		body, _ := os.ReadFile(filepath.Join(folder, "current.md"))
 		descs := []string{}
 		imgDir := filepath.Join(folder, "images")
-		if true {
-			entries, _ := os.ReadDir(imgDir)
-			for _, e := range entries {
-				if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-					continue
-				}
-				imageID := strings.TrimSuffix(e.Name(), ".json")
-				sc, err := images.ReadSidecar(imgDir, imageID)
-				if err != nil || sc == nil {
-					continue
-				}
-				if d := strings.TrimSpace(sc.Description); d != "" {
-					descs = append(descs, d)
-				}
+		entries, _ := os.ReadDir(imgDir)
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			imageID := strings.TrimSuffix(e.Name(), ".json")
+			sc, err := images.ReadSidecar(imgDir, imageID)
+			if err != nil || sc == nil {
+				continue
+			}
+			if d := strings.TrimSpace(sc.Description); d != "" {
+				descs = append(descs, d)
 			}
 		}
 		docs = append(docs, search.Doc{
@@ -371,6 +417,29 @@ func firstParagraph(body string) string {
 			continue
 		}
 		return trimmed
+	}
+	return ""
+}
+
+// dateFilterError validates the from/to query parameters: each must be a
+// plain YYYY-MM-DD date, and from must not be after to.
+func dateFilterError(q url.Values) string {
+	const layout = "2006-01-02"
+	from, to := q.Get("from"), q.Get("to")
+	var fd, td time.Time
+	var err error
+	if from != "" {
+		if fd, err = time.Parse(layout, from); err != nil {
+			return "from must be a YYYY-MM-DD date"
+		}
+	}
+	if to != "" {
+		if td, err = time.Parse(layout, to); err != nil {
+			return "to must be a YYYY-MM-DD date"
+		}
+	}
+	if from != "" && to != "" && fd.After(td) {
+		return "from must not be after to"
 	}
 	return ""
 }
@@ -452,7 +521,12 @@ func (h *Handlers) listDocuments(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "the deleted-documents view is restricted to admins")
 		return
 	}
-	docs := h.filteredDocuments(r.URL.Query(), deleted)
+	vals := r.URL.Query()
+	if msg := dateFilterError(vals); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	docs := h.filteredDocuments(vals, deleted)
 	// most recently edited first
 	sort.Slice(docs, func(i, j int) bool {
 		ui, _ := docs[i]["updatedAt"].(string)
@@ -477,6 +551,10 @@ func (h *Handlers) listTemplates(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.requireActor(w, r, auth.RoleEditor)
+	if !ok {
+		return
+	}
 	var body struct {
 		ID          string   `json:"id"`
 		Title       string   `json:"title"`
@@ -507,8 +585,14 @@ func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Persist meta.json
-	folder, _ := library.ResolveExisting(h.Library.Root, id)
-	meta := metadata.New(id, body.Title, "api")
+	folder, err := library.ResolveExisting(h.Library.Root, id)
+	if err != nil {
+		// Undo the create — never leave a meta-less document folder behind.
+		h.Library.Delete(id)
+		writeError(w, http.StatusInternalServerError, "failed to resolve document folder: "+err.Error())
+		return
+	}
+	meta := metadata.New(id, body.Title, actor)
 	meta.Tags = body.Tags
 	meta.Description = strings.TrimSpace(body.Description)
 	if strings.TrimSpace(body.Template) != "" {
@@ -522,6 +606,8 @@ func (h *Handlers) createDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := meta.Save(folder); err != nil {
+		// Undo the create — never leave a meta-less document folder behind.
+		h.Library.Delete(id)
 		writeError(w, http.StatusInternalServerError, "failed to save meta: "+err.Error())
 		return
 	}
@@ -561,9 +647,12 @@ func (h *Handlers) getDocument(w http.ResponseWriter, r *http.Request, id string
 		writeError(w, statusFor(err), err.Error())
 		return
 	}
-	meta, _ := h.metaFor(id)
-	if deleted {
-		meta, _ = metadata.Load(folder, h.Meta.PreApprovedTags, h.Meta.TagsPolicy)
+	// Tolerant load: a document must still render when its tags predate a
+	// policy change; a genuinely unreadable meta.json is a clear 500.
+	meta, err := metadata.LoadTolerant(folder)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "metadata unreadable: "+err.Error())
+		return
 	}
 	tempExists := false
 	if !deleted {
@@ -600,17 +689,19 @@ func (h *Handlers) getDocument(w http.ResponseWriter, r *http.Request, id string
 			}
 		}
 	}
-	if meta != nil && !meta.UpdatedAt.IsZero() {
+	if meta.UpdatedAt.IsZero() {
+		// no timestamps available — omit rather than show a zero date
+	} else {
 		doc["createdAt"] = meta.CreatedAt
 		doc["updatedAt"] = meta.UpdatedAt
 		doc["updatedBy"] = meta.UpdatedBy
 	}
 	if deleted {
 		doc["deleted"] = true
-		if meta != nil && meta.DeletedAt != nil {
+		if meta.DeletedAt != nil {
 			doc["deletedAt"] = meta.DeletedAt
 		}
-	} else if meta != nil && meta.LockedBy != "" && meta.LockExpiresAt != nil && meta.LockExpiresAt.After(time.Now()) {
+	} else if meta.LockedBy != "" && meta.LockExpiresAt != nil && meta.LockExpiresAt.After(time.Now()) {
 		doc["lockedBy"] = meta.LockedBy
 		doc["lockExpiresAt"] = meta.LockExpiresAt
 	}
@@ -621,6 +712,10 @@ func (h *Handlers) getDocument(w http.ResponseWriter, r *http.Request, id string
 }
 
 func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id string) {
+	actor, ok := h.requireActor(w, r, auth.RoleEditor)
+	if !ok {
+		return
+	}
 	var body struct {
 		Content string   `json:"content"`
 		Comment string   `json:"comment"` // required for commit (spec §5.1)
@@ -641,13 +736,36 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 		writeError(w, statusFor(err), err.Error())
 		return
 	}
+	if !h.lockConflict(w, id, actor) {
+		return
+	}
+	// Load and validate the metadata BEFORE writing anything: a rejected
+	// commit must not leave current.md or a history snapshot changed.
+	meta, err := metadata.LoadTolerant(folder)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "metadata unreadable: "+err.Error())
+		return
+	}
+	if body.Title != "" {
+		meta.Title = body.Title
+	}
+	if body.Tags != nil {
+		meta.Tags = body.Tags
+	}
+	if err := meta.Validate(h.Meta.PreApprovedTags, h.Meta.TagsPolicy); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := h.mandatoryError(meta.Tags); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 	// Commit: write current.md + version record.
 	if _, err := h.Library.Update(id, body.Content); err != nil {
 		writeError(w, statusFor(err), err.Error())
 		return
 	}
-	meta, _ := h.metaFor(id)
-	ts, err := versioning.Commit(filepath.Join(folder, "history"), id, body.Content, "api", body.Comment)
+	ts, err := versioning.Commit(filepath.Join(folder, "history"), id, body.Content, actor, body.Comment)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -661,22 +779,8 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 			}
 		}
 	}
-	// Update meta
-	if body.Title != "" {
-		meta.Title = body.Title
-	}
-	if body.Tags != nil {
-		meta.Tags = body.Tags
-	}
-	meta.ApplyUpdated("api")
-	if err := meta.Validate(h.Meta.PreApprovedTags, h.Meta.TagsPolicy); err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	if err := h.mandatoryError(meta.Tags); err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
+	// Persist metadata
+	meta.ApplyUpdated(actor)
 	if err := meta.Save(folder); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save meta: "+err.Error())
 		return
@@ -689,6 +793,10 @@ func (h *Handlers) updateDocument(w http.ResponseWriter, r *http.Request, id str
 // (title/status/tags). Does NOT write a version snapshot; content commits
 // go through PUT. Requires no comment.
 func (h *Handlers) updateMeta(w http.ResponseWriter, r *http.Request, id string) {
+	actor, ok := h.requireActor(w, r, auth.RoleEditor)
+	if !ok {
+		return
+	}
 	var body struct {
 		Title       string   `json:"title"`
 		Description *string  `json:"description"`
@@ -712,9 +820,10 @@ func (h *Handlers) updateMeta(w http.ResponseWriter, r *http.Request, id string)
 		writeError(w, statusFor(err), err.Error())
 		return
 	}
-	meta, _ := h.metaFor(id)
-	if meta == nil {
-		meta = metadata.New(id, "", "api")
+	meta, err := metadata.LoadTolerant(folder)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "metadata unreadable: "+err.Error())
+		return
 	}
 	if strings.TrimSpace(body.Title) != "" {
 		meta.Title = strings.TrimSpace(body.Title)
@@ -725,7 +834,7 @@ func (h *Handlers) updateMeta(w http.ResponseWriter, r *http.Request, id string)
 	if body.Tags != nil {
 		meta.Tags = body.Tags
 	}
-	meta.ApplyUpdated("api")
+	meta.ApplyUpdated(actor)
 	if err := meta.Validate(h.Meta.PreApprovedTags, h.Meta.TagsPolicy); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -753,37 +862,40 @@ func (h *Handlers) updateMeta(w http.ResponseWriter, r *http.Request, id string)
 // delete" action and the scheduled purge job can remove it for good. Any
 // checkout held at the time is force-released and cleared from the metadata.
 func (h *Handlers) deleteDocument(w http.ResponseWriter, r *http.Request, id string) {
+	actor, ok := h.requireActor(w, r, auth.RoleEditor)
+	if !ok {
+		return
+	}
 	id, err := library.DocumentID(id)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	folder, err := library.ResolveExisting(h.Library.Root, id)
-	if err != nil {
+	if _, err := library.ResolveExisting(h.Library.Root, id); err != nil {
 		writeError(w, statusFor(err), err.Error())
 		return
 	}
-	// Stamp the deletion time and clear any lock before the move.
-	meta, err := metadata.Load(folder, h.Meta.PreApprovedTags, h.Meta.TagsPolicy)
-	if err != nil {
-		meta = metadata.New(id, "", actorFromRequest(r))
-	}
-	now := time.Now().UTC()
-	meta.DeletedAt = &now
-	meta.LockedBy = ""
-	meta.LockedAt = nil
-	meta.LockExpiresAt = nil
-	if err := meta.Save(folder); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	// Release any in-memory lock the user was holding.
+	// Release any in-memory lock, then move the document to the trash.
 	if h.Deps.LockMgr != nil {
 		h.Deps.LockMgr.ForceRelease(id)
 	}
-	if _, err := library.MoveToTrash(h.Library.Root, id); err != nil {
+	if _, err := h.Library.MoveToTrash(id); err != nil {
 		writeError(w, statusFor(err), err.Error())
 		return
+	}
+	// Stamp the deletion time best-effort: a corrupt or missing meta.json
+	// must not fail the move. The purge job falls back to the folder's mtime
+	// for documents without a deletedAt stamp.
+	if trashFolder, err := library.ResolveTrashExisting(h.Library.Root, id); err == nil {
+		if meta, merr := metadata.LoadTolerant(trashFolder); merr == nil {
+			now := time.Now().UTC()
+			meta.DeletedAt = &now
+			meta.LockedBy = ""
+			meta.LockedAt = nil
+			meta.LockExpiresAt = nil
+			meta.ApplyUpdated(actor)
+			_ = meta.Save(trashFolder)
+		}
 	}
 	h.logAction(r, "document moved to trash: %s", id)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "deleted": true})
@@ -816,7 +928,7 @@ func (h *Handlers) restoreDocument(w http.ResponseWriter, r *http.Request, id st
 			return
 		}
 	}
-	if _, err := library.RestoreFromTrash(h.Library.Root, id); err != nil {
+	if _, err := h.Library.RestoreFromTrash(id); err != nil {
 		writeError(w, statusFor(err), err.Error())
 		return
 	}
@@ -837,7 +949,7 @@ func (h *Handlers) permanentDeleteDocument(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if _, err := library.PurgeDeleted(h.Library.Root, id); err != nil {
+	if _, err := h.Library.PurgeDeleted(id); err != nil {
 		writeError(w, statusFor(err), err.Error())
 		return
 	}
@@ -894,6 +1006,10 @@ func (h *Handlers) getVersion(w http.ResponseWriter, r *http.Request, id, ts str
 }
 
 func (h *Handlers) restoreVersion(w http.ResponseWriter, r *http.Request, id, ts string) {
+	actor, ok := h.requireActor(w, r, auth.RoleEditor)
+	if !ok {
+		return
+	}
 	var body struct {
 		Comment string `json:"comment"`
 	}
@@ -908,12 +1024,15 @@ func (h *Handlers) restoreVersion(w http.ResponseWriter, r *http.Request, id, ts
 		writeError(w, statusFor(err), err.Error())
 		return
 	}
+	if !h.lockConflict(w, id, actor) {
+		return
+	}
 	comment := body.Comment
 	if comment == "" {
 		comment = "restored from " + ts
 	}
 	currentPath := filepath.Join(folder, "current.md")
-	newTs, err := versioning.Restore(filepath.Join(folder, "history"), currentPath, ts, "api", comment)
+	newTs, err := versioning.Restore(filepath.Join(folder, "history"), currentPath, ts, actor, comment)
 	if err != nil {
 		writeError(w, statusFor(err), err.Error())
 		return
@@ -940,20 +1059,18 @@ func (h *Handlers) handleAuth(w http.ResponseWriter, r *http.Request, parts []st
 
 func (h *Handlers) handleSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
-	docs := h.filteredDocuments(r.URL.Query(), false)
+	vals := r.URL.Query()
+	if msg := dateFilterError(vals); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	docs := h.filteredDocuments(vals, false)
 	writeJSON(w, http.StatusOK, map[string]any{"query": q, "documents": docs})
 }
 
 func (h *Handlers) handleAdmin(w http.ResponseWriter, r *http.Request, parts []string) {
-	// /api/admin/locks and /api/admin/jobs
-	if len(parts) == 2 && parts[1] == "locks" {
-		writeJSON(w, http.StatusOK, map[string]any{"locks": []any{}})
-		return
-	}
-	if len(parts) == 2 && parts[1] == "jobs" {
-		writeJSON(w, http.StatusOK, map[string]any{"jobs": []any{}})
-		return
-	}
+	// The former /api/admin/locks and /api/admin/jobs stubs were removed —
+	// /api/management/* is the real surface.
 	writeError(w, http.StatusNotFound, "unknown admin endpoint")
 }
 
@@ -980,7 +1097,7 @@ func (h *Handlers) handleDownload(w http.ResponseWriter, r *http.Request, id str
 		writeError(w, statusFor(err), err.Error())
 		return
 	}
-	meta, _ := h.metaFor(id)
+	meta, _ := metadata.LoadTolerant(folder)
 	title := ""
 	if meta != nil {
 		title = meta.Title
@@ -1043,6 +1160,22 @@ func (h *Handlers) metaFor(id string) (*metadata.Meta, error) {
 }
 
 // handleTemp handles /api/documents/{id}/temp[/download]
+// tempSizeCap returns the maximum temp-scratch size (bytes) for a document:
+// the committed document's size plus 10 MiB of headroom, hard-capped at
+// 25 MiB. If the committed size cannot be determined, the hard cap applies.
+func tempSizeCap(root, id string) int64 {
+	const headroom = 10 << 20
+	const hardCap = 25 << 20
+	if folder, err := library.ResolveExisting(root, id); err == nil {
+		if fi, err := os.Stat(filepath.Join(folder, "current.md")); err == nil {
+			if c := fi.Size() + headroom; c < hardCap {
+				return c
+			}
+		}
+	}
+	return hardCap
+}
+
 func (h *Handlers) handleTemp(w http.ResponseWriter, r *http.Request, id string, parts []string) {
 	id, err := library.DocumentID(id)
 	if err != nil {
@@ -1051,22 +1184,38 @@ func (h *Handlers) handleTemp(w http.ResponseWriter, r *http.Request, id string,
 	}
 	switch r.Method {
 	case http.MethodPut, http.MethodPost:
+		actor, ok := h.requireActor(w, r, auth.RoleEditor)
+		if !ok {
+			return
+		}
+		if !h.lockConflict(w, id, actor) {
+			return
+		}
 		var body struct {
 			Content string `json:"content"`
-			User    string `json:"user"`
 		}
-		json.NewDecoder(r.Body).Decode(&body)
-		user := body.User
-		if user == "" {
-			user = "api"
+		json.NewDecoder(r.Body).Decode(&body) // empty body tolerated
+		// Temp scratch is bounded by the document's committed size plus head-
+		// room for in-progress edits: current.md size + 10 MiB, hard cap 25 MiB.
+		if cap := tempSizeCap(h.Library.Root, id); int64(len(body.Content)) > cap {
+			writeError(w, http.StatusRequestEntityTooLarge,
+				fmt.Sprintf("temp content exceeds the %d byte limit for this document", cap))
+			return
 		}
-		name, err := library.WriteTemp(h.Library.Root, id, body.Content, user)
+		name, err := library.WriteTemp(h.Library.Root, id, body.Content, actor)
 		if err != nil {
 			writeError(w, statusFor(err), err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"temp": name})
 	case http.MethodDelete:
+		actor, ok := h.requireActor(w, r, auth.RoleEditor)
+		if !ok {
+			return
+		}
+		if !h.lockConflict(w, id, actor) {
+			return
+		}
 		if err := library.PurgeTemp(h.Library.Root, id); err != nil {
 			writeError(w, statusFor(err), err.Error())
 			return

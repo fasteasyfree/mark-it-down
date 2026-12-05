@@ -122,7 +122,10 @@ type Account = DevAccount
 // with no claims (handlers fall back to "api"). Never trust this middleware
 // outside dev mode.
 func DevMiddleware(accounts []DevAccount, next http.Handler) http.Handler {
-	type account struct{ Username string; Role Role }
+	type account struct {
+		Username string
+		Role     Role
+	}
 	byName := map[string]account{}
 	for _, a := range accounts {
 		if a.Username == "" {

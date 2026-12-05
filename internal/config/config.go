@@ -23,8 +23,8 @@ const (
 type TagsPolicy string
 
 const (
-	TagsPolicyOpen          TagsPolicy = "open"
-	TagsPolicyPreApproved   TagsPolicy = "pre-approved"
+	TagsPolicyOpen        TagsPolicy = "open"
+	TagsPolicyPreApproved TagsPolicy = "pre-approved"
 )
 
 // ValidationError reports a config problem with the field involved.
@@ -45,15 +45,15 @@ type DevAccount struct {
 
 // JobIntervals holds per-job intervals in seconds (spec §10).
 type JobIntervals struct {
-	Scanner         int `json:"scanner"`
-	LockReaper      int `json:"lockReaper"`
-	TempSweeper     int `json:"tempSweeper"`
-	ImageCleanup    int `json:"imageCleanup"` // legacy key — kept for backwards compatibility (renamed to linkCleanup)
-	LinkCleanup     int `json:"linkCleanup"`
-	Reconciler      int `json:"reconciler"`
-	CacheRebuilder  int `json:"cacheRebuilder"`
-	LogPurging      int `json:"logPurging"`
-	DeletedPurge    int `json:"deletedPurge"`
+	Scanner        int `json:"scanner"`
+	LockReaper     int `json:"lockReaper"`
+	TempSweeper    int `json:"tempSweeper"`
+	ImageCleanup   int `json:"imageCleanup"` // legacy key — kept for backwards compatibility (renamed to linkCleanup)
+	LinkCleanup    int `json:"linkCleanup"`
+	Reconciler     int `json:"reconciler"`
+	CacheRebuilder int `json:"cacheRebuilder"`
+	LogPurging     int `json:"logPurging"`
+	DeletedPurge   int `json:"deletedPurge"`
 }
 
 // Config is the validated, application-wide settings (spec §7).
@@ -65,45 +65,45 @@ type Config struct {
 	// It is not serialized to disk.
 	RootDir string `json:"-"`
 
-	LibraryFolder        string                  `json:"libraryFolder"`
-	CacheDB              string                  `json:"cacheDb"`
-	WebRoot              string                  `json:"webRoot"`
-	ListenAddr           string                  `json:"listenAddr"`
-	AuthMode             AuthMode                `json:"authMode"`
-	ExpectedGroups       map[string]string       `json:"expectedGroups"`
-	DevTestAccounts      []DevAccount            `json:"devTestAccounts"`
-	LockTTLSeconds       int                     `json:"lockTTLSeconds"`
-	LockConfirmTimeoutSeconds int                `json:"lockConfirmTimeoutSeconds"`
-	MaxVersionsPerDocument int                   `json:"maxVersionsPerDocument"`
-	TempFileMaxAgeSeconds  int                   `json:"tempFileMaxAgeSeconds"`
-	Tags                 map[string]string       `json:"tags"` // {"policy":"open"|"pre-approved"}
-	PreApprovedTags      []string                `json:"preApprovedTags"`
-	JobIntervals         JobIntervals            `json:"jobIntervalsSeconds"`
-	LogLevel             string                  `json:"logLevel"`
-	LogDirectory         string                  `json:"logDirectory"`
-	LogRetentionDays     int                     `json:"logRetentionDays"`
+	LibraryFolder             string            `json:"libraryFolder"`
+	CacheDB                   string            `json:"cacheDb"`
+	WebRoot                   string            `json:"webRoot"`
+	ListenAddr                string            `json:"listenAddr"`
+	AuthMode                  AuthMode          `json:"authMode"`
+	ExpectedGroups            map[string]string `json:"expectedGroups"`
+	DevTestAccounts           []DevAccount      `json:"devTestAccounts"`
+	LockTTLSeconds            int               `json:"lockTTLSeconds"`
+	LockConfirmTimeoutSeconds int               `json:"lockConfirmTimeoutSeconds"`
+	MaxVersionsPerDocument    int               `json:"maxVersionsPerDocument"`
+	TempFileMaxAgeSeconds     int               `json:"tempFileMaxAgeSeconds"`
+	Tags                      map[string]string `json:"tags"` // {"policy":"open"|"pre-approved"}
+	PreApprovedTags           []string          `json:"preApprovedTags"`
+	JobIntervals              JobIntervals      `json:"jobIntervalsSeconds"`
+	LogLevel                  string            `json:"logLevel"`
+	LogDirectory              string            `json:"logDirectory"`
+	LogRetentionDays          int               `json:"logRetentionDays"`
 	// DeletedDocumentsRetentionDays is how long a trashed document is kept in
 	// __DELETED__ before the purging job removes it for good.
-	DeletedDocumentsRetentionDays int              `json:"deletedDocumentsRetentionDays"`
-	ImportFolder         string                  `json:"importFolder"`
-	ImportScanIntervalSeconds int                `json:"importScanIntervalSeconds"`
-	RayomdPath           string                  `json:"rayomdPath"`
-	TemplateDirectory    string                  `json:"templateDirectory"`
-	DefaultTemplate      string                  `json:"defaultTemplate"`
-	SystemTagsFile       string                  `json:"systemTagsFile"`
-	MandatoryTags        []string                `json:"mandatoryTags"`
-	EnableHotReload      bool                     `json:"enableHotReload"`
+	DeletedDocumentsRetentionDays int      `json:"deletedDocumentsRetentionDays"`
+	ImportFolder                  string   `json:"importFolder"`
+	ImportScanIntervalSeconds     int      `json:"importScanIntervalSeconds"`
+	RayomdPath                    string   `json:"rayomdPath"`
+	TemplateDirectory             string   `json:"templateDirectory"`
+	DefaultTemplate               string   `json:"defaultTemplate"`
+	SystemTagsFile                string   `json:"systemTagsFile"`
+	MandatoryTags                 []string `json:"mandatoryTags"`
+	EnableHotReload               bool     `json:"enableHotReload"`
 	// MaxSupplementaryBytes is the legacy key — kept for backwards
 	// compatibility (renamed to maxSupplementaryMiB).
-	MaxSupplementaryBytes int64                   `json:"maxSupplementaryBytes"`
+	MaxSupplementaryBytes int64 `json:"maxSupplementaryBytes"`
 	// MaxSupplementaryMiB caps one supplementary upload, in MiB. 0 means
 	// "unset" — defaults to 25 MiB.
-	MaxSupplementaryMiB  int                      `json:"maxSupplementaryMiB"`
+	MaxSupplementaryMiB int `json:"maxSupplementaryMiB"`
 	// JobDescriptions is an optional map of job name -> human-readable
 	// description shown in the management page's Schedules & maintenance
 	// section (stored in config.json; absent descriptions fall back to the
 	// built-in defaults in the management page).
-	JobDescriptions map[string]string             `json:"jobDescriptions"`
+	JobDescriptions map[string]string `json:"jobDescriptions"`
 }
 
 // TagsPolicy returns the effective tag policy (spec §2.3).
@@ -127,6 +127,16 @@ func Load(path string) (*Config, error) {
 	var c Config
 	if err := json.Unmarshal(data, &c); err != nil {
 		return nil, fmt.Errorf("config: parse %s: %w", path, err)
+	}
+	// importScanIntervalSeconds is tri-state: absent keeps the 60s default,
+	// explicit 0 disables the importer, positive sets the interval. Detect
+	// presence with a shadow decode so an explicit 0 is respected (the
+	// management page uses 0 to disable the job).
+	var raw struct {
+		ImportScanIntervalSeconds *int `json:"importScanIntervalSeconds"`
+	}
+	if err := json.Unmarshal(data, &raw); err == nil && raw.ImportScanIntervalSeconds == nil && c.ImportScanIntervalSeconds == 0 {
+		c.ImportScanIntervalSeconds = 60
 	}
 	// Backwards compatibility: the "imageCleanup" interval was renamed to
 	// "linkCleanup". A file carrying only the legacy key keeps working.
@@ -188,9 +198,6 @@ func (c *Config) applyDefaults() {
 	if strings.TrimSpace(c.ImportFolder) == "" {
 		c.ImportFolder = "import"
 	}
-	if c.ImportScanIntervalSeconds <= 0 {
-		c.ImportScanIntervalSeconds = 60
-	}
 	if strings.TrimSpace(c.RayomdPath) == "" {
 		c.RayomdPath = "utilities/rayomd"
 	}
@@ -217,10 +224,31 @@ func (c *Config) applyDefaults() {
 	}
 }
 
+// hasPathEscape reports whether a relative path escapes its base via a
+// ".." path component. Substring matches like "my..folder" are fine — only
+// whole components count.
+func hasPathEscape(path string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
+		if part == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// relPathOK reports whether a relative config path is acceptable: no ".."
+// components. Absolute paths are admin-controlled and allowed.
+func relPathOK(path string) bool {
+	return filepath.IsAbs(path) || !hasPathEscape(path)
+}
+
 // validate checks all required fields and cross-field invariants (spec §7).
 func (c *Config) validate() error {
 	if c.LibraryFolder == "" {
 		return &ValidationError{Field: "libraryFolder", Err: fmt.Errorf("required")}
+	}
+	if !relPathOK(c.LibraryFolder) {
+		return &ValidationError{Field: "libraryFolder", Err: fmt.Errorf("must not contain '..' (relative path)")}
 	}
 	libAbs := c.Resolve(c.LibraryFolder)
 	// Must exist and be a directory.
@@ -239,15 +267,15 @@ func (c *Config) validate() error {
 	tmp.Close()
 	os.Remove(tmp.Name())
 
-	if c.CacheDB == "" {
-		return &ValidationError{Field: "cacheDb", Err: fmt.Errorf("required")}
-	}
-	if filepath.Base(c.CacheDB) == "." || filepath.Base(c.CacheDB) == "/" {
-		return &ValidationError{Field: "cacheDb", Err: fmt.Errorf("path has no filename: %s", c.CacheDB)}
-	}
+	// cacheDb is deprecated and ignored (the cache subsystem is unwired until
+	// a future performance phase); the key is accepted for backward
+	// compatibility but no longer validated or used.
 
 	if c.WebRoot == "" {
 		return &ValidationError{Field: "webRoot", Err: fmt.Errorf("required")}
+	}
+	if !relPathOK(c.WebRoot) {
+		return &ValidationError{Field: "webRoot", Err: fmt.Errorf("must not contain '..' (relative path)")}
 	}
 	webAbs := c.Resolve(c.WebRoot)
 	if fi, err := os.Stat(webAbs); err != nil || !fi.IsDir() {
@@ -305,7 +333,7 @@ func (c *Config) validate() error {
 
 	if c.JobIntervals.Scanner < 0 || c.JobIntervals.LockReaper < 0 ||
 		c.JobIntervals.TempSweeper < 0 || c.JobIntervals.LinkCleanup < 0 ||
-		c.JobIntervals.Reconciler < 0 || c.JobIntervals.CacheRebuilder < 0 ||
+		c.JobIntervals.Reconciler < 0 ||
 		c.JobIntervals.LogPurging < 0 || c.JobIntervals.DeletedPurge < 0 {
 		return &ValidationError{Field: "jobIntervalsSeconds", Err: fmt.Errorf("values must be >= 0")}
 	}
@@ -325,13 +353,13 @@ func (c *Config) validate() error {
 	if strings.TrimSpace(c.LogDirectory) == "" {
 		return &ValidationError{Field: "logDirectory", Err: fmt.Errorf("required")}
 	}
-	if !filepath.IsAbs(c.LogDirectory) && strings.Contains(c.LogDirectory, "..") {
+	if !relPathOK(c.LogDirectory) {
 		return &ValidationError{Field: "logDirectory", Err: fmt.Errorf("must not contain '..' (relative path)")}
 	}
 	if strings.TrimSpace(c.ImportFolder) == "" {
 		return &ValidationError{Field: "importFolder", Err: fmt.Errorf("required")}
 	}
-	if !filepath.IsAbs(c.ImportFolder) && strings.Contains(c.ImportFolder, "..") {
+	if !relPathOK(c.ImportFolder) {
 		return &ValidationError{Field: "importFolder", Err: fmt.Errorf("must not contain '..' (relative path)")}
 	}
 	if c.LogRetentionDays < 1 {
@@ -343,19 +371,19 @@ func (c *Config) validate() error {
 	if strings.TrimSpace(c.RayomdPath) == "" {
 		return &ValidationError{Field: "rayomdPath", Err: fmt.Errorf("required")}
 	}
-	if !filepath.IsAbs(c.RayomdPath) && strings.Contains(c.RayomdPath, "..") {
+	if !relPathOK(c.RayomdPath) {
 		return &ValidationError{Field: "rayomdPath", Err: fmt.Errorf("must not contain '..' (relative path)")}
 	}
 	if strings.TrimSpace(c.TemplateDirectory) == "" {
 		return &ValidationError{Field: "templateDirectory", Err: fmt.Errorf("required")}
 	}
-	if !filepath.IsAbs(c.TemplateDirectory) && strings.Contains(c.TemplateDirectory, "..") {
+	if !relPathOK(c.TemplateDirectory) {
 		return &ValidationError{Field: "templateDirectory", Err: fmt.Errorf("must not contain '..' (relative path)")}
 	}
 	if strings.TrimSpace(c.SystemTagsFile) == "" {
 		return &ValidationError{Field: "systemTagsFile", Err: fmt.Errorf("required")}
 	}
-	if !filepath.IsAbs(c.SystemTagsFile) && strings.Contains(c.SystemTagsFile, "..") {
+	if !relPathOK(c.SystemTagsFile) {
 		return &ValidationError{Field: "systemTagsFile", Err: fmt.Errorf("must not contain '..' (relative path)")}
 	}
 	if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(c.SystemTagsFile)), ".txt") {
@@ -387,4 +415,3 @@ func (c *Config) validate() error {
 
 	return nil
 }
-

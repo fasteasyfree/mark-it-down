@@ -18,7 +18,7 @@ type Scanner struct {
 	Live    *Live
 }
 
-func (s *Scanner) Name() string        { return "scanner" }
+func (s *Scanner) Name() string            { return "scanner" }
 func (s *Scanner) Interval() time.Duration { return s.Live.GetInterval("scanner") }
 func (s *Scanner) Run() error {
 	ids, err := s.Library.List()
@@ -71,12 +71,12 @@ func pruneEmptyShards(root string) int {
 // expiry, OnRelease is invoked with the document ID so the caller can clear
 // the persisted meta.json lock fields.
 type LockReaper struct {
-	Manager  *locks.Manager
-	Live     *Live
+	Manager   *locks.Manager
+	Live      *Live
 	OnRelease func(id string)
 }
 
-func (j *LockReaper) Name() string     { return "lockReaper" }
+func (j *LockReaper) Name() string            { return "lockReaper" }
 func (j *LockReaper) Interval() time.Duration { return j.Live.GetInterval("lockReaper") }
 func (j *LockReaper) Run() error {
 	released := j.Manager.Reaper()
@@ -94,7 +94,7 @@ type TempSweeper struct {
 	Live    *Live
 }
 
-func (j *TempSweeper) Name() string     { return "tempSweeper" }
+func (j *TempSweeper) Name() string            { return "tempSweeper" }
 func (j *TempSweeper) Interval() time.Duration { return j.Live.GetInterval("tempSweeper") }
 func (j *TempSweeper) Run() error {
 	maxAge := j.Live.TempMaxAge()
@@ -134,12 +134,12 @@ func (j *TempSweeper) Run() error {
 // (current + historical). Both checks consider every markdown body (current
 // and historical) so a file referenced by an older version is never pruned.
 type LinkCleanup struct {
-	Library  *library.Library
-	Live     *Live
-	Cleanup  func(imagesDir string, bodies []string) ([]string, error)
+	Library *library.Library
+	Live    *Live
+	Cleanup func(imagesDir string, bodies []string) ([]string, error)
 }
 
-func (j *LinkCleanup) Name() string     { return "linkCleanup" }
+func (j *LinkCleanup) Name() string            { return "linkCleanup" }
 func (j *LinkCleanup) Interval() time.Duration { return j.Live.GetInterval("linkCleanup") }
 func (j *LinkCleanup) Run() error {
 	ids, err := j.Library.List()
@@ -184,7 +184,7 @@ type Reconciler struct {
 	OnChange func(id string)
 }
 
-func (j *Reconciler) Name() string     { return "reconciler" }
+func (j *Reconciler) Name() string            { return "reconciler" }
 func (j *Reconciler) Interval() time.Duration { return j.Live.GetInterval("reconciler") }
 func (j *Reconciler) Run() error {
 	ids, err := j.Library.List()
@@ -199,21 +199,6 @@ func (j *Reconciler) Run() error {
 	return nil
 }
 
-// CacheRebuilder is a stub for a full cache rebuild.
-type CacheRebuilder struct {
-	Live      *Live
-	OnRebuild func()
-}
-
-func (j *CacheRebuilder) Name() string     { return "cacheRebuilder" }
-func (j *CacheRebuilder) Interval() time.Duration { return j.Live.GetInterval("cacheRebuilder") }
-func (j *CacheRebuilder) Run() error {
-	if j.OnRebuild != nil {
-		j.OnRebuild()
-	}
-	return nil
-}
-
 // LogPurging deletes log files older than the configured retention window.
 type LogPurging struct {
 	SystemLog  *logging.Logger
@@ -221,7 +206,7 @@ type LogPurging struct {
 	Live       *Live
 }
 
-func (j *LogPurging) Name() string     { return "logPurging" }
+func (j *LogPurging) Name() string            { return "logPurging" }
 func (j *LogPurging) Interval() time.Duration { return j.Live.GetInterval("logPurging") }
 func (j *LogPurging) Run() error {
 	days := j.Live.LogRetentionDays()

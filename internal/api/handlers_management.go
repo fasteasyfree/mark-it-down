@@ -23,9 +23,9 @@ import (
 // MgmtDeps carries the collaborators needed by the management endpoints.
 // Nil values make the endpoints return 503 (misconfiguration).
 type MgmtDeps struct {
-	Runner   *jobs.Runner
-	Live     *jobs.Live
-	LockMgr  *locks.Manager
+	Runner     *jobs.Runner
+	Live       *jobs.Live
+	LockMgr    *locks.Manager
 	SystemLog  *logging.Logger
 	ActionsLog *logging.Logger
 	ConfigPath string
@@ -34,15 +34,15 @@ type MgmtDeps struct {
 	// SystemTagsFile is the resolved path of the tags.txt file (optional).
 	SystemTagsFile string
 	// Live-tunable knobs (mirror the Deps fields; set by applyConfigChanges).
-	RayomdPath           *AtomicString
-	TemplatesDir         *AtomicString
-	DefaultTemplate      *AtomicString
+	RayomdPath             *AtomicString
+	TemplatesDir           *AtomicString
+	DefaultTemplate        *AtomicString
 	MaxVersionsPerDocument *atomic.Int32
-	MaxSupplementaryBytes *atomic.Int64
+	MaxSupplementaryBytes  *atomic.Int64
 }
 
 // jobIntervalKeys are the jobIntervalsSeconds keys that are editable live.
-var jobIntervalKeys = []string{"scanner", "lockReaper", "tempSweeper", "linkCleanup", "reconciler", "cacheRebuilder", "logPurging", "deletedPurge"}
+var jobIntervalKeys = []string{"scanner", "lockReaper", "tempSweeper", "linkCleanup", "reconciler", "logPurging", "deletedPurge"}
 
 // editableConfigKeys is the set of top-level properties the management page
 // may edit. Properties whose changes require a restart (listenAddr,
@@ -65,6 +65,7 @@ var editableConfigKeys = []string{
 	"rayomdPath",
 	"maxSupplementaryMiB",
 	"deletedDocumentsRetentionDays",
+	"jobDescriptions",
 }
 
 func (h *Handlers) mgmtRequired(w http.ResponseWriter, r *http.Request) bool {
@@ -173,6 +174,25 @@ func (h *Handlers) handleMgmtConfigPost(w http.ResponseWriter, r *http.Request) 
 			raw["jobIntervalsSeconds"] = mergeJobIntervals(raw, m)
 			continue
 		}
+		if k == "jobDescriptions" {
+			m, ok := v.(map[string]any)
+			if !ok {
+				writeError(w, http.StatusBadRequest, "jobDescriptions must be an object of job name to description")
+				return
+			}
+			if len(m) > 50 {
+				writeError(w, http.StatusBadRequest, "jobDescriptions may contain at most 50 entries")
+				return
+			}
+			for nk, nv := range m {
+				if _, ok := nv.(string); !ok {
+					writeError(w, http.StatusBadRequest, fmt.Sprintf("jobDescriptions[%q] must be a string", nk))
+					return
+				}
+			}
+			raw[k] = m
+			continue
+		}
 		// numbers are validated by config.Load after the merge; strings are
 		// passed through (type errors are caught by config.Load).
 		raw[k] = v
@@ -244,9 +264,8 @@ func (h *Handlers) applyConfigChanges(cfg *config.Config) {
 		"scanner":      cfg.JobIntervals.Scanner,
 		"lockReaper":   cfg.JobIntervals.LockReaper,
 		"tempSweeper":  cfg.JobIntervals.TempSweeper,
-		"linkCleanup": cfg.JobIntervals.LinkCleanup,
+		"linkCleanup":  cfg.JobIntervals.LinkCleanup,
 		"reconciler":   cfg.JobIntervals.Reconciler,
-		"cacheRebuilder": cfg.JobIntervals.CacheRebuilder,
 		"logPurging":   cfg.JobIntervals.LogPurging,
 		"deletedPurge": cfg.JobIntervals.DeletedPurge,
 	} {
@@ -324,31 +343,30 @@ func isJobIntervalKey(k string) bool {
 func editableConfigSnapshot(cfg *config.Config) map[string]any {
 	return map[string]any{
 		"jobIntervalsSeconds": map[string]int{
-			"scanner":        cfg.JobIntervals.Scanner,
-			"lockReaper":     cfg.JobIntervals.LockReaper,
-			"tempSweeper":    cfg.JobIntervals.TempSweeper,
-			"linkCleanup":   cfg.JobIntervals.LinkCleanup,
-			"reconciler":     cfg.JobIntervals.Reconciler,
-			"cacheRebuilder": cfg.JobIntervals.CacheRebuilder,
-			"logPurging":     cfg.JobIntervals.LogPurging,
-		"deletedPurge":   cfg.JobIntervals.DeletedPurge,
+			"scanner":      cfg.JobIntervals.Scanner,
+			"lockReaper":   cfg.JobIntervals.LockReaper,
+			"tempSweeper":  cfg.JobIntervals.TempSweeper,
+			"linkCleanup":  cfg.JobIntervals.LinkCleanup,
+			"reconciler":   cfg.JobIntervals.Reconciler,
+			"logPurging":   cfg.JobIntervals.LogPurging,
+			"deletedPurge": cfg.JobIntervals.DeletedPurge,
 		},
-		"lockTTLSeconds":          cfg.LockTTLSeconds,
-		"lockConfirmTimeoutSeconds": cfg.LockConfirmTimeoutSeconds,
-		"tempFileMaxAgeSeconds":   cfg.TempFileMaxAgeSeconds,
-		"logLevel":               cfg.LogLevel,
-		"logRetentionDays":       cfg.LogRetentionDays,
-		"importFolder":          cfg.ImportFolder,
-		"importScanIntervalSeconds": cfg.ImportScanIntervalSeconds,
-		"maxVersionsPerDocument": cfg.MaxVersionsPerDocument,
-		"systemTagsFile":         cfg.SystemTagsFile,
-		"mandatoryTags":          cfg.MandatoryTags,
-		"templateDirectory":      cfg.TemplateDirectory,
-		"defaultTemplate":        cfg.DefaultTemplate,
-		"rayomdPath":             cfg.RayomdPath,
-		"maxSupplementaryMiB":  cfg.MaxSupplementaryMiB,
+		"lockTTLSeconds":                cfg.LockTTLSeconds,
+		"lockConfirmTimeoutSeconds":     cfg.LockConfirmTimeoutSeconds,
+		"tempFileMaxAgeSeconds":         cfg.TempFileMaxAgeSeconds,
+		"logLevel":                      cfg.LogLevel,
+		"logRetentionDays":              cfg.LogRetentionDays,
+		"importFolder":                  cfg.ImportFolder,
+		"importScanIntervalSeconds":     cfg.ImportScanIntervalSeconds,
+		"jobDescriptions":               cfg.JobDescriptions,
+		"maxVersionsPerDocument":        cfg.MaxVersionsPerDocument,
+		"systemTagsFile":                cfg.SystemTagsFile,
+		"mandatoryTags":                 cfg.MandatoryTags,
+		"templateDirectory":             cfg.TemplateDirectory,
+		"defaultTemplate":               cfg.DefaultTemplate,
+		"rayomdPath":                    cfg.RayomdPath,
+		"maxSupplementaryMiB":           cfg.MaxSupplementaryMiB,
 		"deletedDocumentsRetentionDays": cfg.DeletedDocumentsRetentionDays,
-		"jobDescriptions":      cfg.JobDescriptions,
 	}
 }
 
@@ -422,7 +440,10 @@ func (h *Handlers) handleMgmtTemplateGet(w http.ResponseWriter, r *http.Request,
 }
 
 // handleMgmtTemplateSave handles PUT /api/management/templates/{name} —
-// overwrites an existing template with the supplied content.
+// overwrites an existing template with the supplied content and replaces the
+// sidecar metadata (displayName/prefix/color). Sidecar semantics mirror
+// create: the PUT replaces the whole sidecar from the three fields — omit a
+// field (or send null) to clear it; omitting all three removes the sidecar.
 func (h *Handlers) handleMgmtTemplateSave(w http.ResponseWriter, r *http.Request, parts []string) {
 	if !h.mgmtRequired(w, r) {
 		return
@@ -437,7 +458,10 @@ func (h *Handlers) handleMgmtTemplateSave(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var body struct {
-		Content string `json:"content"`
+		Content     string  `json:"content"`
+		DisplayName *string `json:"displayName"`
+		Prefix      *string `json:"prefix"`
+		Color       *string `json:"color"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
@@ -452,8 +476,24 @@ func (h *Handlers) handleMgmtTemplateSave(w http.ResponseWriter, r *http.Request
 		writeError(w, status, err.Error())
 		return
 	}
+	// Replace the sidecar from the three fields (null/omitted clears).
+	displayName, prefix, color := "", "", ""
+	if body.DisplayName != nil {
+		displayName = *body.DisplayName
+	}
+	if body.Prefix != nil {
+		prefix = *body.Prefix
+	}
+	if body.Color != nil {
+		color = *body.Color
+	}
+	if err := templates.WriteMeta(dir, name, displayName, prefix, color); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 	h.logAction(r, "template updated: %s", name)
-	writeJSON(w, http.StatusOK, map[string]any{"name": name, "saved": true})
+	writeJSON(w, http.StatusOK, map[string]any{"name": name, "saved": true,
+		"displayName": strings.TrimSpace(displayName), "prefix": strings.TrimSpace(prefix), "color": strings.ToLower(strings.TrimSpace(color))})
 }
 
 // handleMgmtTemplatesCreate handles POST /api/management/templates — creates

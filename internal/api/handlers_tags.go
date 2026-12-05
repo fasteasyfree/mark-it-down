@@ -21,9 +21,9 @@ func (h *Handlers) listTags(w http.ResponseWriter, r *http.Request) {
 	}
 	existing := h.existingTags()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"systemTags":      system,
-		"mandatoryTags":   mandatory,
-		"existingTags":    existing,
+		"systemTags":        system,
+		"mandatoryTags":     mandatory,
+		"existingTags":      existing,
 		"suggestionsSource": existing, // union of system/mandatory/library tags
 	})
 }

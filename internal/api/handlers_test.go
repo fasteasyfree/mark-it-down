@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,29 +19,31 @@ import (
 
 func newTestServer(t *testing.T) (*httptest.Server, *library.Library, *locks.Manager) {
 	t.Helper()
+	return newTestServerWithPolicy(t, "open", []string{})
+}
+
+// newTestServerWithPolicy builds a test server with a specific tag policy.
+func newTestServerWithPolicy(t *testing.T, policy string, preApproved []string) (*httptest.Server, *library.Library, *locks.Manager) {
+	t.Helper()
 	lib, err := library.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	lm := locks.New(30*time.Minute, 5*time.Minute)
-	metaSvc := &MetaService{PreApprovedTags: []string{}, TagsPolicy: "open"}
-	h := NewHandlers(Deps{Library: lib, Meta: metaSvc, LockMgr: lm, Accounts: []auth.DevAccount{
+	metaSvc := &MetaService{PreApprovedTags: preApproved, TagsPolicy: policy}
+	accounts := []auth.DevAccount{
 		{Username: "admin.cara", Role: "admin"},
 		{Username: "editor.alice", Role: "editor"},
+		{Username: "editor.bob", Role: "editor"},
 		{Username: "viewer.bob", Role: "viewer"},
-	}})
+	}
+	h := NewHandlers(Deps{Library: lib, Meta: metaSvc, LockMgr: lm, RequireAuth: true, Accounts: accounts})
 	mux := http.NewServeMux()
-	mux.Handle("/api/", auth.DevMiddleware([]auth.DevAccount{
-		{Username: "admin.cara", Role: "admin"},
-		{Username: "editor.alice", Role: "editor"},
-		{Username: "viewer.bob", Role: "viewer"},
-	}, http.HandlerFunc(h.Handle)))
+	mux.Handle("/api/", auth.DevMiddleware(accounts, http.HandlerFunc(h.Handle)))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, lib, lm
 }
-
-
 
 func postAs(t *testing.T, url, body, user string) (int, map[string]any) {
 	t.Helper()
@@ -62,9 +65,18 @@ func postAs(t *testing.T, url, body, user string) (int, map[string]any) {
 	return resp.StatusCode, out
 }
 
-func post(t *testing.T, url, body string) (int, map[string]any) {
+// putAs PUTs a JSON body as the given user.
+func putAs(t *testing.T, url, body, user string) (int, map[string]any) {
 	t.Helper()
-	resp, err := http.Post(url, "application/json", strings.NewReader(body))
+	req, err := http.NewRequest(http.MethodPut, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if user != "" {
+		req.Header.Set(auth.DevUserHeader, user)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,16 +86,28 @@ func post(t *testing.T, url, body string) (int, map[string]any) {
 	return resp.StatusCode, out
 }
 
+// post posts a JSON body with a default editor identity (mutations require
+// a known account since the auth remediation). Use postAs for specific users.
+func post(t *testing.T, url, body string) (int, map[string]any) {
+	t.Helper()
+	return postAs(t, url, body, "editor.alice")
+}
+
 func get(t *testing.T, url string) (int, map[string]any) {
 	t.Helper()
-	resp, err := http.Get(url)
+	return getAs(t, url, "viewer.bob")
+}
+
+// getDefault performs an authenticated GET and returns the raw response
+// (caller closes the body).
+func getDefault(t *testing.T, url string) (*http.Response, error) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
-	var out map[string]any
-	json.NewDecoder(resp.Body).Decode(&out)
-	return resp.StatusCode, out
+	req.Header.Set("X-Dev-User", "viewer.bob")
+	return http.DefaultClient.Do(req)
 }
 
 func TestDocumentsFlow(t *testing.T) {
@@ -178,7 +202,7 @@ func TestImageUploadRequiresDescription(t *testing.T) {
 	buf.WriteString("Content-Type: image/png\r\n\r\n")
 	buf.Write([]byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52})
 	buf.WriteString("\r\n--" + boundary + "--\r\n")
-	resp, err := http.Post(srv.URL+"/api/documents/"+id+"/images", "multipart/form-data; boundary="+boundary, &buf)
+	resp, err := postMultipartWithUser(t, srv.URL+"/api/documents/"+id+"/images", "editor.alice", "multipart/form-data; boundary="+boundary, &buf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,18 +217,31 @@ var _ = fmt.Sprintf
 var _ = metadata.New
 var _ = bytes.NewReader
 
+// postMultipartWithUser POSTs a multipart body with a dev identity header.
+func postMultipartWithUser(t *testing.T, url, user, contentType string, body io.Reader) (*http.Response, error) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, url, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("X-Dev-User", user)
+	return http.DefaultClient.Do(req)
+}
+
 func TestPatchMetaUpdatesWithoutVersion(t *testing.T) {
 	srv, lib, _ := newTestServer(t)
 
 	post(t, srv.URL+"/api/documents", `{"id":"patch-doc","title":"Original","content":"# Hi"}`)
 
 	// snapshot count before
-	_, before := http.Get(srv.URL + "/api/documents/patch-doc/history") // warm-up
+	_, before := get(t, srv.URL+"/api/documents/patch-doc/history") // warm-up
 	_ = before
 
 	// PATCH title + tags
 	req, _ := http.NewRequest(http.MethodPatch, srv.URL+"/api/documents/patch-doc", strings.NewReader(`{"title":"Renamed","tags":["one","two"]}`))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Dev-User", "editor.alice")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -248,6 +285,7 @@ func TestPatchMetaRejectsEmptyPayload(t *testing.T) {
 	post(t, srv.URL+"/api/documents", `{"id":"patch-empty","title":"T","content":"# Hi"}`)
 	req, _ := http.NewRequest(http.MethodPatch, srv.URL+"/api/documents/patch-empty", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Dev-User", "editor.alice")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

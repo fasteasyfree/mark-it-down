@@ -4,13 +4,14 @@ import (
 	"archive/zip"
 	"bytes"
 	"image"
-	"image/png"
 	"image/color"
+	"image/png"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sym01/htmlsanitizer"
 )
@@ -141,7 +142,6 @@ func TestHTMLImagesZipped(t *testing.T) {
 		t.Error("html does not reference images relatively")
 	}
 }
-
 
 // tinyPNG returns a valid 2x2 PNG (8-bit RGB).
 func tinyPNG(t *testing.T) []byte {
@@ -362,5 +362,33 @@ func TestSupplementaryExcludedWithoutFlag(t *testing.T) {
 	}
 	if strings.Contains(string(data), "supplementary/sup-1.csv") && false {
 		t.Error("unexpected")
+	}
+}
+
+// A hung rayomd executable must be killed after the timeout, not run
+// forever.
+func TestPDFTimesOut(t *testing.T) {
+	if testing.Short() {
+		t.Skip("spawns a stub process")
+	}
+	dir := t.TempDir()
+	stub := filepath.Join(dir, "rayomd")
+	os.WriteFile(stub, []byte("#!/bin/sh\nexec sleep 300\n"), 0o755)
+
+	orig := pdfTimeout
+	pdfTimeout = 300 * time.Millisecond
+	defer func() { pdfTimeout = orig }()
+
+	doc := Document{Folder: dir, Body: "# x", Title: "t"}
+	start := time.Now()
+	_, _, _, err := PDF(doc, stub)
+	if err == nil {
+		t.Fatal("expected timeout error")
+	}
+	if !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("PDF did not return promptly: %s", elapsed)
 	}
 }

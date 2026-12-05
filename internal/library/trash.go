@@ -154,3 +154,31 @@ func PurgeDeleted(root, id string) (string, error) {
 	}
 	return id, nil
 }
+
+// The (*Library) methods below hold the library mutex around the
+// package-level trash functions so trash operations serialise with
+// Create/Update/Delete on the same Library instance. Handlers should
+// prefer these over the free functions.
+
+// MoveToTrash moves a live document to the trash (method form, mutex-held).
+func (l *Library) MoveToTrash(id string) (string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return MoveToTrash(l.Root, id)
+}
+
+// RestoreFromTrash moves a trashed document back to the live library
+// (method form, mutex-held).
+func (l *Library) RestoreFromTrash(id string) (string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return RestoreFromTrash(l.Root, id)
+}
+
+// PurgeDeleted permanently removes a trashed document (method form,
+// mutex-held).
+func (l *Library) PurgeDeleted(id string) (string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return PurgeDeleted(l.Root, id)
+}

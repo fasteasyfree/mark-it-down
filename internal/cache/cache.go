@@ -14,16 +14,16 @@ import (
 
 // Entry is a cached document record.
 type Entry struct {
-	ID          string          `json:"id"`
-	Title       string          `json:"title"`
-	Tags        []string        `json:"tags"`
-	Status      string          `json:"status"`
-	CreatedAt   string          `json:"createdAt"`
-	UpdatedAt   string          `json:"updatedAt"`
-	UpdatedBy   string          `json:"updatedBy"`
-	LockedBy    string          `json:"lockedBy"`
-	VersionCount int           `json:"versionCount"`
-	Body        string          `json:"body,omitempty"` // optional: for search
+	ID           string   `json:"id"`
+	Title        string   `json:"title"`
+	Tags         []string `json:"tags"`
+	Status       string   `json:"status"`
+	CreatedAt    string   `json:"createdAt"`
+	UpdatedAt    string   `json:"updatedAt"`
+	UpdatedBy    string   `json:"updatedBy"`
+	LockedBy     string   `json:"lockedBy"`
+	VersionCount int      `json:"versionCount"`
+	Body         string   `json:"body,omitempty"` // optional: for search
 }
 
 // Cache is a SQLite-backed read-through cache.

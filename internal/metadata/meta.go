@@ -15,20 +15,20 @@ import (
 // Status is intentionally not persisted: with no status concept, a committed
 // document is already published. The legacy field is tolerated on load.
 type Meta struct {
-	Title      string    `json:"title"`
-	Slug       string    `json:"slug"`
-	Tags       []string  `json:"tags"`
-	CreatedAt  time.Time `json:"createdAt"`
-	UpdatedAt  time.Time `json:"updatedAt"`
-	CreatedBy  string    `json:"createdBy"`
-	UpdatedBy  string    `json:"updatedBy"`
-	Status     string    `json:"-"`
-	LockedBy   string    `json:"lockedBy,omitempty"`
-	LockedAt   *time.Time `json:"lockedAt,omitempty"`
+	Title         string     `json:"title"`
+	Slug          string     `json:"slug"`
+	Tags          []string   `json:"tags"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
+	CreatedBy     string     `json:"createdBy"`
+	UpdatedBy     string     `json:"updatedBy"`
+	Status        string     `json:"-"`
+	LockedBy      string     `json:"lockedBy,omitempty"`
+	LockedAt      *time.Time `json:"lockedAt,omitempty"`
 	LockExpiresAt *time.Time `json:"lockExpiresAt,omitempty"`
 	// DeletedAt marks the document as trashed (set when moved to __DELETED__,
 	// cleared on restore). The retention-based purge job keys off this.
-	DeletedAt  *time.Time `json:"deletedAt,omitempty"`
+	DeletedAt *time.Time `json:"deletedAt,omitempty"`
 	// Description is a brief synopsis of the document (plain text). It is
 	// stored WITHOUT the template prefix — the prefix is added at display time
 	// (TemplatePrefix).
@@ -48,7 +48,7 @@ func (m *Meta) UnmarshalJSON(data []byte) error {
 	type Alias Meta
 	type tmpMeta struct {
 		Alias
-		LockedAt     *string `json:"lockedAt"`
+		LockedAt      *string `json:"lockedAt"`
 		LockExpiresAt *string `json:"lockExpiresAt"`
 	}
 	var t tmpMeta
@@ -169,10 +169,26 @@ func (m *Meta) Save(folder string) error {
 	if err != nil {
 		return fmt.Errorf("marshal meta: %w", err)
 	}
-	tmp := filepath.Join(folder, ".meta.json.tmp")
+	// Unique temp name: concurrent saves (handler + job) must not clobber
+	// each other's intermediate file before the atomic rename.
+	f, err := os.CreateTemp(folder, ".meta.json.*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp meta: %w", err)
+	}
+	tmp := f.Name()
 	final := filepath.Join(folder, "meta.json")
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(tmp)
 		return fmt.Errorf("write meta: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("close temp meta: %w", err)
+	}
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("chmod temp meta: %w", err)
 	}
 	if err := os.Rename(tmp, final); err != nil {
 		os.Remove(tmp)
@@ -208,6 +224,25 @@ func Load(folder string, preApprovedTags []string, tagsPolicy string) (*Meta, er
 	}
 	if err := m.Validate(preApprovedTags, tagsPolicy); err != nil {
 		return nil, err
+	}
+	return &m, nil
+}
+
+// LoadTolerant reads meta.json WITHOUT policy/consistency validation — used
+// by read paths so a document still renders when its tags predate a policy
+// change or its lock fields are half-written. An error is returned only when
+// the file is missing, unreadable, or unparseable.
+func LoadTolerant(folder string) (*Meta, error) {
+	data, err := os.ReadFile(filepath.Join(folder, "meta.json"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("meta.json not found in %s", folder)
+		}
+		return nil, fmt.Errorf("read meta.json: %w", err)
+	}
+	var m Meta
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, &ErrInvalid{Reason: "invalid JSON: " + err.Error()}
 	}
 	return &m, nil
 }

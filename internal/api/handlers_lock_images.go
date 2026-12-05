@@ -2,19 +2,19 @@
 package api
 
 import (
-	"time"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mark-it-down/mark-it-down/internal/auth"
 
+	"github.com/mark-it-down/mark-it-down/internal/images"
 	"github.com/mark-it-down/mark-it-down/internal/library"
 	"github.com/mark-it-down/mark-it-down/internal/metadata"
-	"github.com/mark-it-down/mark-it-down/internal/images"
 )
 
 // handleLock handles /api/documents/{id}/lock[/{action}]
@@ -135,6 +135,9 @@ func (h *Handlers) handleImages(w http.ResponseWriter, r *http.Request, id strin
 	imagesDir := filepath.Join(folder, "images")
 	switch r.Method {
 	case http.MethodPost:
+		if _, ok := h.requireActor(w, r, auth.RoleEditor); !ok {
+			return
+		}
 		if err := r.ParseMultipartForm(20 * 1024 * 1024); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid multipart body: "+err.Error())
 			return
@@ -172,10 +175,10 @@ func (h *Handlers) handleImages(w http.ResponseWriter, r *http.Request, id strin
 				sidecar, _ := images.ReadSidecar(imagesDir, imageID)
 				if sidecar != nil {
 					imageList = append(imageList, map[string]any{
-						"imageId":     imageID,
+						"imageId":      imageID,
 						"originalName": sidecar.OriginalName,
 						"description":  sidecar.Description,
-						"sizeBytes":   sidecar.SizeBytes,
+						"sizeBytes":    sidecar.SizeBytes,
 						"mimeType":     sidecar.MimeType,
 					})
 				}

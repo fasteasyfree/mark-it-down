@@ -53,7 +53,6 @@
     tempSweeper: 'Temp sweeper',
     linkCleanup: 'Link cleanup',
     reconciler: 'Reconciler',
-    cacheRebuilder: 'Cache rebuilder',
     logPurging: 'Log purging',
     importer: 'Document importer',
     deletedPurge: 'Deleted-document purge',
@@ -67,7 +66,6 @@
     tempSweeper: 'Removes temporary-version files older than the max temp age.',
     linkCleanup: 'Deletes images and supplementary files no longer referenced by links (any markdown version, current or historical).',
     reconciler: 'Reconciles on-disk document state with the cache (or the database, if enabled).',
-    cacheRebuilder: 'Rebuilds the cache from the filesystem.',
     logPurging: 'Deletes log files older than the configured retention window.',
     importer: 'Imports markdown files from the import folder into the library.',
     deletedPurge: 'Deletes documents that have been in the trash folder longer than the configured retention window.',
@@ -75,7 +73,7 @@
 
   // jobs with an inline interval editor in the job list (the importer job's
   // interval is configured through the Configuration form instead)
-  const EDITABLE_INTERVALS = ['scanner', 'lockReaper', 'tempSweeper', 'linkCleanup', 'reconciler', 'cacheRebuilder', 'logPurging', 'deletedPurge'];
+  const EDITABLE_INTERVALS = ['scanner', 'lockReaper', 'tempSweeper', 'linkCleanup', 'reconciler', 'logPurging', 'deletedPurge'];
 
   let editing = false;
   let stateConfig = null;
@@ -357,6 +355,7 @@
     if (els.templateSave) { els.templateSave.textContent = 'Save'; els.templateSave.disabled = false; }
     if (els.newTemplate) els.newTemplate.disabled = false;
     if (els.tplNewFields) els.tplNewFields.hidden = true;
+    if (els.tplNewName) els.tplNewName.disabled = false;
     if (els.templateEditor) els.templateEditor.hidden = true;
     if (els.templates) els.templates.hidden = false;
   }
@@ -462,7 +461,17 @@
       currentTemplate = name;
       editingNew = false;
       if (els.newTemplate) els.newTemplate.disabled = true;
-      if (els.tplNewFields) els.tplNewFields.hidden = true;
+      // Sidecar fields (name/prefix/colour) are editable for existing
+      // templates too; the file ID itself cannot change here.
+      buildColorGrid();
+      if (els.tplNewName) {
+        els.tplNewName.value = res.displayName || '';
+        els.tplNewName.disabled = true; // renaming = delete + create
+      }
+      if (els.tplNewPrefix) els.tplNewPrefix.value = res.prefix || '';
+      if (els.tplNewId) els.tplNewId.textContent = name;
+      selectColor(res.color || '');
+      if (els.tplNewFields) els.tplNewFields.hidden = false;
       els.templates.hidden = true;
       els.templateEditor.hidden = false;
       els.templateTitle.textContent = res.label || res.name || name;
@@ -501,7 +510,9 @@
         closeTemplateEditor();
         await loadTemplates();
       } else {
-        await Api.management.saveTemplate(currentTemplate, content);
+        const displayName = (els.tplNewName ? els.tplNewName.value : '').trim();
+        const prefix = (els.tplNewPrefix ? els.tplNewPrefix.value : '').trim();
+        await Api.management.saveTemplate(currentTemplate, content, { displayName, prefix, color: selectedColor });
         showBanner(`Template “${currentTemplate}” saved.`);
         closeTemplateEditor();
         await loadTemplates();

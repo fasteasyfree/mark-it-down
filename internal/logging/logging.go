@@ -6,7 +6,9 @@
 //   - "actions": user actions (API operations that change state)
 //
 // Each category writes to its own file per day:
-//   <logDirectory>/<category>-2006-01-02.log
+//
+//	<logDirectory>/<category>-2006-01-02.log
+//
 // Lines carry a full RFC3339 timestamp so a file can be searched and
 // ordered trivially. The active level is driven by config `logLevel`
 // (debug|info|warn|error). Files older than `logRetentionDays` are
@@ -132,10 +134,10 @@ func (l *Logger) Log(level Level, format string, args ...any) {
 }
 
 // Info logs at info level.
-func (l *Logger) Info(format string, args ...any)  { l.Log(LevelInfo, format, args...) }
+func (l *Logger) Info(format string, args ...any) { l.Log(LevelInfo, format, args...) }
 
 // Warn logs at warn level.
-func (l *Logger) Warn(format string, args ...any)  { l.Log(LevelWarn, format, args...) }
+func (l *Logger) Warn(format string, args ...any) { l.Log(LevelWarn, format, args...) }
 
 // Error logs at error level.
 func (l *Logger) Error(format string, args ...any) { l.Log(LevelError, format, args...) }
@@ -187,4 +189,3 @@ func (l *Logger) SetWriteHook(f func(path string, line []byte) error) {
 	defer l.mu.Unlock()
 	l.write = f
 }
-

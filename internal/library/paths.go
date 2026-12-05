@@ -63,10 +63,13 @@ func DocumentID(raw string) (string, error) {
 // ShardFor returns the shard subfolder name for a document ID (spec §5.0):
 // the first two characters of the (already normalized) ID, lowercased.
 func ShardFor(id string) string {
-	if len(id) < 2 {
+	// Slice by runes so multi-byte IDs (e.g. CJK) always produce valid
+	// UTF-8 shard names.
+	r := []rune(id)
+	if len(r) < 2 {
 		return id + "-" // short ID: keep it identifiable
 	}
-	return id[:2]
+	return string(r[:2])
 }
 
 // DocumentFolder returns the on-disk folder for a document (spec §5.0).

@@ -22,26 +22,27 @@ type Job interface {
 
 // JobStatus is the runtime state of one job (used by the management page).
 type JobStatus struct {
-	Name         string     `json:"name"`
-	IntervalSecs int        `json:"intervalSeconds"`
-	LastRunAt    *time.Time `json:"lastRunAt,omitempty"`
-	LastStatus   string     `json:"lastStatus"` // "never" | "ok" | "failed" | "panicked"
-	LastError    string     `json:"lastError,omitempty"`
-	LastDurationMs int64    `json:"lastDurationMs"`
-	RunCount     int        `json:"runCount"`
-	ManualRuns   int        `json:"manualRuns"`
+	Name           string     `json:"name"`
+	IntervalSecs   int        `json:"intervalSeconds"`
+	LastRunAt      *time.Time `json:"lastRunAt,omitempty"`
+	LastStatus     string     `json:"lastStatus"` // "never" | "ok" | "failed" | "panicked"
+	LastError      string     `json:"lastError,omitempty"`
+	LastDurationMs int64      `json:"lastDurationMs"`
+	RunCount       int        `json:"runCount"`
+	ManualRuns     int        `json:"manualRuns"`
+	SkippedRuns    int        `json:"skippedRuns"`
 }
 
 // Live holds mutable tunables shared with the scheduler and the management
 // API. When the config is edited via the management page, the new values are
 // pushed here; jobs and the runner read them live (no restart required).
 type Live struct {
-	mu       sync.RWMutex
-	intervals map[string]time.Duration // job name -> interval
-	tempMaxAge time.Duration
-	logRetentionDays int
+	mu                   sync.RWMutex
+	intervals            map[string]time.Duration // job name -> interval
+	tempMaxAge           time.Duration
+	logRetentionDays     int
 	deletedRetentionDays int
-	importFolder string
+	importFolder         string
 }
 
 // NewLive builds a Live with the given interval map (job name -> interval)
@@ -122,7 +123,6 @@ func (l *Live) SetLogRetentionDays(days int) {
 	l.logRetentionDays = days
 }
 
-// ImportFolder returns the configured import folder (relative to app root).
 // DeletedRetentionDays returns the number of days a trashed document is kept
 // before the purging job removes it for good.
 func (l *Live) DeletedRetentionDays() int {
@@ -163,10 +163,14 @@ type Runner struct {
 	mu       sync.Mutex
 	jobs     []Job
 	stop     chan struct{}
+	stopOnce sync.Once
 	wg       sync.WaitGroup
 	statsMu  sync.Mutex
 	stats    map[string]*jobStats
-	now      func() time.Time // test hook
+	// running tracks per-job execution so a slow run is never overlapped
+	// by the next tick or a manual run (guarded by statsMu).
+	running map[string]bool
+	now     func() time.Time // test hook
 	// Logger receives one line per job run (scheduled or manual) with the
 	// outcome — optional; when nil, no logging is performed.
 	Logger *logging.Logger
@@ -187,15 +191,17 @@ type jobStats struct {
 	lastDuration time.Duration
 	runCount     int
 	manualRuns   int
+	skippedRuns  int
 }
 
 // NewRunner creates a Runner.
 func NewRunner() *Runner {
 	return &Runner{
-		stop:  make(chan struct{}),
-		wg:    sync.WaitGroup{},
-		stats: map[string]*jobStats{},
-		now:   time.Now,
+		stop:    make(chan struct{}),
+		wg:      sync.WaitGroup{},
+		stats:   map[string]*jobStats{},
+		running: map[string]bool{},
+		now:     time.Now,
 	}
 }
 
@@ -231,9 +237,9 @@ func (r *Runner) Start() {
 	}()
 }
 
-// Stop gracefully shuts down the scheduler.
+// Stop gracefully shuts down the scheduler. Safe to call more than once.
 func (r *Runner) Stop() {
-	close(r.stop)
+	r.stopOnce.Do(func() { close(r.stop) })
 	r.wg.Wait()
 }
 
@@ -293,11 +299,14 @@ func (r *Runner) Status() []JobStatus {
 				at := s.lastRunAt
 				st.LastRunAt = &at
 			}
-			st.LastStatus = s.lastStatus
+			if s.lastStatus != "" {
+				st.LastStatus = s.lastStatus
+			}
 			st.LastError = s.lastError
 			st.LastDurationMs = s.lastDuration.Milliseconds()
 			st.RunCount = s.runCount
 			st.ManualRuns = s.manualRuns
+			st.SkippedRuns = s.skippedRuns
 		}
 		out = append(out, st)
 	}
@@ -356,6 +365,27 @@ func (r *Runner) record(j Job, manual bool, started time.Time, status string, er
 }
 
 func (r *Runner) runJob(j Job, manual bool) {
+	// Never overlap a job with itself: if a run is already in flight
+	// (slow tick, concurrent manual invocation), skip and count it.
+	r.statsMu.Lock()
+	if r.running[j.Name()] {
+		s := r.stats[j.Name()]
+		if s == nil {
+			s = &jobStats{}
+			r.stats[j.Name()] = s
+		}
+		s.skippedRuns++
+		r.statsMu.Unlock()
+		return
+	}
+	r.running[j.Name()] = true
+	r.statsMu.Unlock()
+	defer func() {
+		r.statsMu.Lock()
+		r.running[j.Name()] = false
+		r.statsMu.Unlock()
+	}()
+
 	started := r.now()
 	status := "ok"
 	errMsg := ""

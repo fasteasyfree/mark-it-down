@@ -83,10 +83,10 @@ func testManagementServer(t *testing.T) (*httptest.Server, string, *jobs.Runner,
 		Library: lib, Meta: metaSvc, LockMgr: lm, Accounts: accounts,
 		TemplatesDir: tDir,
 		Mgmt: &MgmtDeps{
-			Runner:     runner,
-			Live:       live,
-			LockMgr:    lm,
-			ConfigPath: cfgPath,
+			Runner:       runner,
+			Live:         live,
+			LockMgr:      lm,
+			ConfigPath:   cfgPath,
 			TemplatesDir: tDir,
 		},
 	})
@@ -443,8 +443,8 @@ func TestMgmtTemplatesCreate(t *testing.T) {
 		t.Fatalf("status = %d, want 201", resp.StatusCode)
 	}
 	var out struct {
-		Name   string `json:"name"`
-		Created bool  `json:"created"`
+		Name    string `json:"name"`
+		Created bool   `json:"created"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		t.Fatal(err)
@@ -616,5 +616,104 @@ func TestMgmtTemplatesDeleteRequiresAdmin(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("status = %d", resp.StatusCode)
+	}
+}
+
+// jobDescriptions is editable: object of string→string, validated and
+// persisted; bad shapes are rejected.
+func TestMgmtConfigPostJobDescriptions(t *testing.T) {
+	srv, cfgPath, _, _, _ := testManagementServer(t)
+	post := func(body string) int {
+		req, _ := http.NewRequest("POST", srv.URL+"/api/management/config", strings.NewReader(body))
+		req.Header.Set(auth.DevUserHeader, "admin.cara")
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := post(`{"jobDescriptions":{"scanner":"Scans the library"}}`); code != http.StatusOK {
+		t.Fatalf("valid jobDescriptions: status = %d", code)
+	}
+	// persisted in the config file
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "Scans the library") {
+		t.Fatalf("jobDescriptions not persisted: %s", raw)
+	}
+	if code := post(`{"jobDescriptions":"x"}`); code != http.StatusBadRequest {
+		t.Fatalf("non-object jobDescriptions: status = %d", code)
+	}
+	if code := post(`{"jobDescriptions":{"scanner":5}}`); code != http.StatusBadRequest {
+		t.Fatalf("non-string value: status = %d", code)
+	}
+	if code := post(`{"bogusKey":1}`); code != http.StatusBadRequest {
+		t.Fatalf("unknown key: status = %d", code)
+	}
+}
+
+// PUT template replaces the whole sidecar from displayName/prefix/color;
+// omitted fields clear; invalid colour is 422.
+func TestMgmtTemplatePutReplacesSidecar(t *testing.T) {
+	srv, _, _, _, _ := testManagementServer(t)
+	do := func(method, body string) (*http.Response, int) {
+		var req *http.Request
+		if body == "" {
+			req, _ = http.NewRequest(method, srv.URL+"/api/management/templates/notes.md", nil)
+		} else {
+			req, _ = http.NewRequest(method, srv.URL+"/api/management/templates/notes.md", strings.NewReader(body))
+		}
+		req.Header.Set(auth.DevUserHeader, "admin.cara")
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp, resp.StatusCode
+	}
+	// PUT all three fields
+	resp, code := do("PUT", `{"content":"# Notes\n\nx\n","displayName":"My Notes","prefix":"NOTE","color":"#AABBCC"}`)
+	resp.Body.Close()
+	if code != http.StatusOK {
+		t.Fatalf("put: status = %d", code)
+	}
+	// GET reflects all three
+	resp, code = do("GET", "")
+	var out struct {
+		DisplayName string `json:"displayName"`
+		Prefix      string `json:"prefix"`
+		Color       string `json:"color"`
+	}
+	json.NewDecoder(resp.Body).Decode(&out)
+	resp.Body.Close()
+	if out.DisplayName != "My Notes" || out.Prefix != "NOTE" || out.Color != "#aabbcc" {
+		t.Fatalf("sidecar = %+v", out)
+	}
+	// PUT omitting color clears it (replace semantics)
+	resp, code = do("PUT", `{"content":"# Notes\n\ny\n","displayName":"My Notes","prefix":"NOTE"}`)
+	resp.Body.Close()
+	if code != http.StatusOK {
+		t.Fatalf("put2: status = %d", code)
+	}
+	resp, code = do("GET", "")
+	out = struct {
+		DisplayName string `json:"displayName"`
+		Prefix      string `json:"prefix"`
+		Color       string `json:"color"`
+	}{}
+	json.NewDecoder(resp.Body).Decode(&out)
+	resp.Body.Close()
+	if out.Color != "" {
+		t.Fatalf("color should be cleared, got %q", out.Color)
+	}
+	// invalid colour → 422
+	resp, code = do("PUT", `{"content":"# Notes\n\nz\n","color":"not-a-colour"}`)
+	resp.Body.Close()
+	if code != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid colour: status = %d", code)
 	}
 }

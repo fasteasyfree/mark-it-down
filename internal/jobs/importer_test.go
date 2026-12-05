@@ -150,3 +150,27 @@ func TestImporterMissingFolder(t *testing.T) {
 		t.Fatalf("missing folder should be a no-op, got: %v", err)
 	}
 }
+
+// An importer with interval 0 is disabled: Run is a no-op (RunAllNow at
+// startup must not import), even when files are waiting.
+func TestImporterDisabledAtZeroInterval(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "library"), 0o755)
+	lib, _ := library.New(filepath.Join(root, "library"))
+	importDir := filepath.Join(root, "import")
+	os.MkdirAll(importDir, 0o755)
+	os.WriteFile(filepath.Join(importDir, "report.csv"), []byte("Name,Role\nAlice,Engineer\n"), 0o644)
+
+	live := NewLive(map[string]time.Duration{"importer": 0}, time.Hour, 14, 30, importDir)
+	j := &Importer{Library: lib, Live: live, Logger: logging.New(t.TempDir(), "system", logging.LevelInfo), TagsPolicy: "open"}
+
+	if err := j.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(importDir, "report.csv")); err != nil {
+		t.Fatalf("disabled importer must not touch files: %v", err)
+	}
+	if ids, _ := lib.List(); len(ids) != 0 {
+		t.Fatalf("disabled importer created documents: %v", ids)
+	}
+}

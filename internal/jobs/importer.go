@@ -28,11 +28,16 @@ type Importer struct {
 	TagsPolicy      string
 }
 
-func (j *Importer) Name() string              { return "importer" }
-func (j *Importer) Interval() time.Duration   { return j.Live.GetInterval("importer") }
+func (j *Importer) Name() string            { return "importer" }
+func (j *Importer) Interval() time.Duration { return j.Live.GetInterval("importer") }
 
 // Run performs one scan. Never fatal: failures are logged and skipped.
 func (j *Importer) Run() error {
+	// A zero interval disables the job; RunAllNow at startup must not
+	// fire a disabled importer.
+	if j.Interval() <= 0 {
+		return nil
+	}
 	folder := j.Live.ImportFolder()
 	if folder == "" {
 		return nil
@@ -93,16 +98,21 @@ func (j *Importer) processFile(srcPath, name string, conv docimport.Converter, c
 	if err != nil {
 		return fmt.Errorf("create document: %w", err)
 	}
-	// Persist meta.json (title = file stem, no tags).
+	// Persist meta.json (title = file stem, no tags). Any failure after the
+	// folder exists rolls it back — a meta-less document can never be listed
+	// or trashed, which would wedge the importer on every subsequent scan.
 	folder, err := library.ResolveExisting(j.Library.Root, id)
 	if err != nil {
+		j.Library.Delete(id)
 		return fmt.Errorf("resolve document: %w", err)
 	}
 	meta := metadata.New(id, stem, "import")
 	if err := meta.Validate(j.PreApprovedTags, j.TagsPolicy); err != nil {
+		j.Library.Delete(id)
 		return fmt.Errorf("validate meta: %w", err)
 	}
 	if err := meta.Save(folder); err != nil {
+		j.Library.Delete(id)
 		return fmt.Errorf("save meta: %w", err)
 	}
 

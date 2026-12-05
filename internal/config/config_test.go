@@ -1,9 +1,10 @@
 package config
 
 import (
-	"os"
-	"path/filepath"
 	"encoding/json"
+	"os"
+	"strings"
+	"path/filepath"
 	"testing"
 )
 
@@ -506,5 +507,62 @@ func TestLegacyMaxSupplementaryBytesRoundsUp(t *testing.T) {
 	}
 	if cfg.MaxSupplementaryMiB != 2 {
 		t.Fatalf("MaxSupplementaryMiB = %d, want 2 (rounded up)", cfg.MaxSupplementaryMiB)
+	}
+}
+
+// Relative path fields must reject ".." components but allow names that
+// merely contain dots (e.g. "my..folder").
+func TestRelativePathEscapeComponents(t *testing.T) {
+	path, _ := writeValid(t)
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// "my..folder" is a legitimate component, not an escape.
+	dotted := filepath.Join(t.TempDir(), "my..folder")
+	os.MkdirAll(dotted, 0o755)
+	c.LibraryFolder = dotted
+	if err := c.validate(); err != nil {
+		t.Fatalf("dotted component rejected: %v", err)
+	}
+	// A real escape component is rejected even when the folder exists
+	// after resolution.
+	c.LibraryFolder = "../" + filepath.Base(t.TempDir())
+	err = c.validate()
+	if err == nil {
+		t.Fatal("expected '..' component rejection")
+	}
+	ve, ok := err.(*ValidationError)
+	if !ok || ve.Field != "libraryFolder" {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	c.LibraryFolder = "sub/../.."
+	if err := c.validate(); err == nil {
+		t.Fatal("expected '..' component rejection")
+	}
+}
+
+// importScanIntervalSeconds is tri-state: absent → 60 default, explicit 0 →
+// importer disabled, positive → as given.
+func TestImportScanIntervalTriState(t *testing.T) {
+	path, _ := writeValid(t)
+	// absent → 60
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ImportScanIntervalSeconds != 60 {
+		t.Fatalf("absent = %d, want 60", c.ImportScanIntervalSeconds)
+	}
+	// explicit 0 stays 0
+	raw, _ := os.ReadFile(path)
+	p0 := t.TempDir() + "/zero.json"
+	os.WriteFile(p0, []byte(strings.Replace(string(raw), `"listenAddr"`, `"importScanIntervalSeconds": 0, "listenAddr"`, 1)), 0o644)
+	c, err = Load(p0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ImportScanIntervalSeconds != 0 {
+		t.Fatalf("explicit 0 = %d, want 0", c.ImportScanIntervalSeconds)
 	}
 }

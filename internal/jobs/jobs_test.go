@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -12,7 +13,7 @@ type stubJob struct {
 	runs     chan struct{}
 }
 
-func (j *stubJob) Name() string          { return j.name }
+func (j *stubJob) Name() string            { return j.name }
 func (j *stubJob) Interval() time.Duration { return j.interval }
 func (j *stubJob) Run() error {
 	close(j.runs) // signals run
@@ -65,7 +66,7 @@ type liveIntervalJob struct {
 	runs chan struct{}
 }
 
-func (j *liveIntervalJob) Name() string          { return j.name }
+func (j *liveIntervalJob) Name() string            { return j.name }
 func (j *liveIntervalJob) Interval() time.Duration { return j.live.GetInterval(j.name) }
 func (j *liveIntervalJob) Run() error {
 	select {
@@ -144,4 +145,64 @@ func TestStatusNeverRun(t *testing.T) {
 	if st[0].RunCount != 0 {
 		t.Fatalf("run count = %d, want 0", st[0].RunCount)
 	}
+}
+
+type slowJob struct {
+	name    string
+	delay   time.Duration
+	cur     int64
+	maxCur  int64
+	runCnt  int64
+	skipsCh chan struct{}
+}
+
+func (j *slowJob) Name() string            { return j.name }
+func (j *slowJob) Interval() time.Duration { return 20 * time.Millisecond }
+func (j *slowJob) Run() error {
+	c := atomic.AddInt64(&j.cur, 1)
+	for {
+		m := atomic.LoadInt64(&j.maxCur)
+		if c <= m || atomic.CompareAndSwapInt64(&j.maxCur, m, c) {
+			break
+		}
+	}
+	atomic.AddInt64(&j.runCnt, 1)
+	time.Sleep(j.delay)
+	atomic.AddInt64(&j.cur, -1)
+	return nil
+}
+
+// A slow job must never overlap with itself: ticks and manual runs that
+// arrive mid-run are skipped and counted.
+func TestRunnerNeverOverlapsSameJob(t *testing.T) {
+	j := &slowJob{name: "slow", delay: 80 * time.Millisecond}
+	r := NewRunner()
+	r.Add(j)
+	r.Start()
+	time.Sleep(300 * time.Millisecond)
+	// Manual runs while in-flight are also skipped, not queued.
+	r.RunNow("slow")
+	time.Sleep(50 * time.Millisecond)
+	r.Stop()
+	if got := atomic.LoadInt64(&j.maxCur); got != 1 {
+		t.Fatalf("max concurrent runs = %d, want 1", got)
+	}
+	st := r.Status()
+	var skipped int
+	for _, s := range st {
+		if s.Name == "slow" {
+			skipped = s.SkippedRuns
+		}
+	}
+	if skipped == 0 {
+		t.Fatalf("expected skippedRuns > 0, status = %+v", st)
+	}
+}
+
+// Stop is safe to call more than once.
+func TestRunnerDoubleStop(t *testing.T) {
+	r := NewRunner()
+	r.Start()
+	r.Stop()
+	r.Stop() // must not panic
 }

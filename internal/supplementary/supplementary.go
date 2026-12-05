@@ -189,7 +189,7 @@ func Refs(body string) map[string]bool {
 
 // FileInfo describes one stored supplementary file.
 type FileInfo struct {
-	Name     string `json:"name"`
+	Name      string `json:"name"`
 	SizeBytes int64  `json:"sizeBytes"`
 }
 

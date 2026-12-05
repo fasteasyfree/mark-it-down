@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// MaxUploadBytes is the size cap for a single uploaded image (20 MiB).
+const MaxUploadBytes = 20 * 1024 * 1024
+
 // Sidecar is the required metadata stored next to each image (spec §5.3).
 type Sidecar struct {
 	OriginalName string    `json:"originalName"`
@@ -43,9 +46,12 @@ func Upload(imagesDir string, r io.Reader, originalName, description, uploadedBy
 	if strings.TrimSpace(description) == "" {
 		return "", nil, fmt.Errorf("image description required (spec §2.7)")
 	}
-	body, err := io.ReadAll(io.LimitReader(r, 20*1024*1024)) // 20 MiB cap
+	body, err := io.ReadAll(io.LimitReader(r, MaxUploadBytes+1))
 	if err != nil {
 		return "", nil, fmt.Errorf("read upload: %w", err)
+	}
+	if len(body) > MaxUploadBytes {
+		return "", nil, fmt.Errorf("image exceeds the %d byte upload limit", MaxUploadBytes)
 	}
 	// Content sniffing is the only source of truth for the mime type.
 	detected := http.DetectContentType(body)
@@ -54,11 +60,20 @@ func Upload(imagesDir string, r io.Reader, originalName, description, uploadedBy
 	}
 	ext := allowedMimes[detected]
 
-	imageID := fmt.Sprintf("img-%d", time.Now().UnixNano())
-	filename := imageID + ext
-	path := filepath.Join(imagesDir, filename)
 	if err := os.MkdirAll(imagesDir, 0o755); err != nil {
 		return "", nil, err
+	}
+	// UnixNano can collide between fast successive uploads; keep drawing
+	// candidate IDs until one is free.
+	var imageID, filename, path string
+	for {
+		imageID = fmt.Sprintf("img-%d", time.Now().UnixNano())
+		filename = imageID + ext
+		path = filepath.Join(imagesDir, filename)
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			break
+		}
+		time.Sleep(time.Millisecond)
 	}
 	if err := os.WriteFile(path, body, 0o644); err != nil {
 		return "", nil, fmt.Errorf("write image: %w", err)

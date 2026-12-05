@@ -14,10 +14,9 @@ import (
 
 	"github.com/mark-it-down/mark-it-down/internal/api"
 	"github.com/mark-it-down/mark-it-down/internal/auth"
-	"github.com/mark-it-down/mark-it-down/internal/cache"
 	"github.com/mark-it-down/mark-it-down/internal/config"
-	"github.com/mark-it-down/mark-it-down/internal/jobs"
 	"github.com/mark-it-down/mark-it-down/internal/images"
+	"github.com/mark-it-down/mark-it-down/internal/jobs"
 	"github.com/mark-it-down/mark-it-down/internal/library"
 	"github.com/mark-it-down/mark-it-down/internal/locks"
 	"github.com/mark-it-down/mark-it-down/internal/logging"
@@ -153,15 +152,14 @@ func main() {
 	// Scheduled jobs (spec §10). Intervals live in a `Live` object so the
 	// management page can retune them at runtime without a restart.
 	live := jobs.NewLive(map[string]time.Duration{
-		"scanner":        time.Duration(cfg.JobIntervals.Scanner) * time.Second,
-		"lockReaper":     time.Duration(cfg.JobIntervals.LockReaper) * time.Second,
-		"tempSweeper":    time.Duration(cfg.JobIntervals.TempSweeper) * time.Second,
-		"linkCleanup":   time.Duration(cfg.JobIntervals.LinkCleanup) * time.Second,
-		"reconciler":     time.Duration(cfg.JobIntervals.Reconciler) * time.Second,
-		"cacheRebuilder": time.Duration(cfg.JobIntervals.CacheRebuilder) * time.Second,
-		"logPurging":     time.Duration(cfg.JobIntervals.LogPurging) * time.Second,
-		"deletedPurge":   time.Duration(cfg.JobIntervals.DeletedPurge) * time.Second,
-		"importer":       time.Duration(cfg.ImportScanIntervalSeconds) * time.Second,
+		"scanner":      time.Duration(cfg.JobIntervals.Scanner) * time.Second,
+		"lockReaper":   time.Duration(cfg.JobIntervals.LockReaper) * time.Second,
+		"tempSweeper":  time.Duration(cfg.JobIntervals.TempSweeper) * time.Second,
+		"linkCleanup":  time.Duration(cfg.JobIntervals.LinkCleanup) * time.Second,
+		"reconciler":   time.Duration(cfg.JobIntervals.Reconciler) * time.Second,
+		"logPurging":   time.Duration(cfg.JobIntervals.LogPurging) * time.Second,
+		"deletedPurge": time.Duration(cfg.JobIntervals.DeletedPurge) * time.Second,
+		"importer":     time.Duration(cfg.ImportScanIntervalSeconds) * time.Second,
 	}, time.Duration(cfg.TempFileMaxAgeSeconds)*time.Second, cfg.LogRetentionDays, cfg.DeletedDocumentsRetentionDays, cfg.Resolve(cfg.ImportFolder))
 	live.SetDeletedRetentionDays(cfg.DeletedDocumentsRetentionDays)
 
@@ -173,24 +171,22 @@ func main() {
 	if cfg.JobIntervals.LinkCleanup > 0 {
 		runner.Add(&jobs.LinkCleanup{Library: lib, Live: live, Cleanup: images.Cleanup})
 	}
-	if cfg.JobIntervals.CacheRebuilder > 0 {
-		runner.Add(&jobs.CacheRebuilder{Live: live})
-	}
 	if cfg.JobIntervals.LogPurging > 0 {
 		runner.Add(&jobs.LogPurging{SystemLog: systemLog, ActionsLog: actionsLog, Live: live})
 	}
 	if cfg.JobIntervals.DeletedPurge > 0 {
 		runner.Add(&jobs.DeletedPurge{Library: lib, Live: live})
 	}
-	if cfg.ImportScanIntervalSeconds > 0 {
-		runner.Add(&jobs.Importer{
-			Library:       lib,
-			Live:          live,
-			Logger:        systemLog,
-			PreApprovedTags: cfg.PreApprovedTags,
-			TagsPolicy:    string(cfg.TagsPolicy()),
-		})
-	}
+	// The importer is always registered; interval 0 simply disables it
+	// (Runner.loop skips disabled jobs), so raising importScanIntervalSeconds
+	// via the management page takes effect without a restart.
+	runner.Add(&jobs.Importer{
+		Library:         lib,
+		Live:            live,
+		Logger:          systemLog,
+		PreApprovedTags: cfg.PreApprovedTags,
+		TagsPolicy:      string(cfg.TagsPolicy()),
+	})
 
 	rayomdPath := &api.AtomicString{}
 	rayomdPath.Set(cfg.Resolve(cfg.RayomdPath))
@@ -200,41 +196,35 @@ func main() {
 	defaultTemplate.Set(cfg.DefaultTemplate)
 
 	deps := api.Deps{
-		Library:    lib,
-		Meta:       metaSvc,
-		LockMgr:    lockMgr,
-		Accounts:   accounts,
-		ActionsLog: actionsLog,
-		RayomdPath:     rayomdPath,
-		TemplatesDir:    templatesDir,
-		DefaultTemplate: defaultTemplate,
-		Tags:            tagRegistry,
+		Library:                lib,
+		Meta:                   metaSvc,
+		LockMgr:                lockMgr,
+		Accounts:               accounts,
+		ActionsLog:             actionsLog,
+		RayomdPath:             rayomdPath,
+		TemplatesDir:           templatesDir,
+		DefaultTemplate:        defaultTemplate,
+		Tags:                   tagRegistry,
 		MaxVersionsPerDocument: maxVersions,
-		MaxSupplementaryBytes: maxSupplementary,
+		MaxSupplementaryBytes:  maxSupplementary,
+		RequireAuth:            cfg.AuthMode == config.AuthModeDev,
 		Mgmt: &api.MgmtDeps{
-			Runner:     runner,
-			Live:       live,
-			LockMgr:    lockMgr,
-			SystemLog:  systemLog,
-			ActionsLog: actionsLog,
-			ConfigPath: *configPath,
-			Tags:       tagRegistry,
-			SystemTagsFile: cfg.Resolve(cfg.SystemTagsFile),
-			RayomdPath: rayomdPath,
-			TemplatesDir: templatesDir,
-			DefaultTemplate: defaultTemplate,
+			Runner:                 runner,
+			Live:                   live,
+			LockMgr:                lockMgr,
+			SystemLog:              systemLog,
+			ActionsLog:             actionsLog,
+			ConfigPath:             *configPath,
+			Tags:                   tagRegistry,
+			SystemTagsFile:         cfg.Resolve(cfg.SystemTagsFile),
+			RayomdPath:             rayomdPath,
+			TemplatesDir:           templatesDir,
+			DefaultTemplate:        defaultTemplate,
 			MaxVersionsPerDocument: maxVersions,
-			MaxSupplementaryBytes: maxSupplementary,
+			MaxSupplementaryBytes:  maxSupplementary,
 		},
 	}
 	handlers := api.NewHandlers(deps)
-
-	// Optional cache (spec §11)
-	if cfg.CacheDB != "" {
-		if _, err := cache.Open(cfg.Resolve(cfg.CacheDB)); err != nil {
-			log.Printf("cache unavailable (non-fatal): %v", err)
-		}
-	}
 
 	// Startup reconciliation + startup scans (spec §10): re-inject valid persisted
 	// locks, then run every job once in its own goroutine so the library is

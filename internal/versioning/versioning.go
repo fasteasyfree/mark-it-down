@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -28,6 +29,10 @@ type VersionRecord struct {
 }
 
 var snapRe = regexp.MustCompile(`^([0-9]{8}-[0-9]{6}(?:-[0-9]+)?)\.md$`)
+
+// tsRe validates a bare snapshot timestamp (callers derive it from URLs, so
+// traversal like "../.." must never reach the filesystem).
+var tsRe = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}(?:-[0-9]+)?$`)
 
 // Commit writes a new version snapshot (history/<ts>.md) and record
 // (history/<ts>.json). The comment is required (spec §5.1).
@@ -68,7 +73,23 @@ func disambiguateTimestamp(historyDir, ts string) string {
 	}
 }
 
-// Snapshots returns all snapshot timestamps in historyDir, sorted ascending.
+// sortKey converts a snapshot timestamp to a lexicographically-sortable
+// key. Disambiguation suffixes (-2, -10, …) must compare numerically, not
+// as strings ("-10" must sort after "-2").
+func sortKey(ts string) string {
+	base, n := ts, 0
+	// A plain timestamp has exactly one '-' (between date and time); a
+	// disambiguated one has two, the last segment being the suffix.
+	if i := strings.LastIndexByte(ts, '-'); i > 0 && strings.Contains(ts[:i], "-") {
+		if v, err := strconv.Atoi(ts[i+1:]); err == nil {
+			base, n = ts[:i], v
+		}
+	}
+	return fmt.Sprintf("%s-%08d", base, n)
+}
+
+// Snapshots returns all snapshot timestamps in historyDir, sorted ascending
+// (base timestamp, then disambiguation suffix numerically).
 func Snapshots(historyDir string) ([]string, error) {
 	entries, err := os.ReadDir(historyDir)
 	if err != nil {
@@ -83,12 +104,15 @@ func Snapshots(historyDir string) ([]string, error) {
 			out = append(out, m[1])
 		}
 	}
-	sort.Strings(out)
+	sort.Slice(out, func(i, j int) bool { return sortKey(out[i]) < sortKey(out[j]) })
 	return out, nil
 }
 
 // ReadSnapshot returns the content of a snapshot (history/<ts>.md).
 func ReadSnapshot(historyDir, ts string) (string, error) {
+	if !tsRe.MatchString(ts) {
+		return "", fmt.Errorf("invalid snapshot timestamp %q", ts)
+	}
 	path := filepath.Join(historyDir, ts+".md")
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -99,6 +123,9 @@ func ReadSnapshot(historyDir, ts string) (string, error) {
 
 // ReadRecord returns the JSON record for a timestamp, or nil if absent.
 func ReadRecord(historyDir, ts string) (*VersionRecord, error) {
+	if !tsRe.MatchString(ts) {
+		return nil, fmt.Errorf("invalid snapshot timestamp %q", ts)
+	}
 	data, err := os.ReadFile(filepath.Join(historyDir, ts+".json"))
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -165,14 +192,16 @@ func Prune(historyDir string, maxVersions int) ([]string, error) {
 	}
 	defer f.Close()
 	now := nowTimestamp()
+	var removed []string
 	for _, e := range toRemove {
 		// Remove the two artifacts (snapshot and record).
 		for _, suffix := range []string{".md", ".json"} {
 			os.Remove(filepath.Join(historyDir, e.ts+suffix))
 		}
 		fmt.Fprintf(f, "%s  history/%s.md  \"%s\"\n", now, e.ts, e.comment)
+		removed = append(removed, e.ts)
 	}
-	return nil, nil
+	return removed, nil
 }
 
 // PurgeTempFile removes the temp files for the given document. Called on a

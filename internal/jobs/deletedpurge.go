@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/mark-it-down/mark-it-down/internal/library"
@@ -10,8 +11,10 @@ import (
 
 // DeletedPurge removes trashed documents that have been in the `__DELETED__`
 // folder longer than the configured retention window. Deletion time comes
-// from the document's meta.json (`deletedAt`); when it is missing or
-// unparseable the document is left alone (never purge an unknown age).
+// from the document's meta.json (`deletedAt`); when it is missing or the
+// metadata is unreadable the folder's modification time is used as a
+// fallback (a moved folder's mtime is at-or-before the true deletion time,
+// so this can only overestimate age, never underestimate it).
 type DeletedPurge struct {
 	Library *library.Library
 	Live    *Live
@@ -34,16 +37,13 @@ func (j *DeletedPurge) Run() error {
 		if err != nil {
 			continue
 		}
-		meta, err := metadata.Load(folder, nil, "open")
-		if err != nil || meta == nil {
-			// Missing/unreadable metadata — never purge a document whose
-			// deletion time we cannot verify.
-			continue
+		deletedAt, ok := time.Time{}, false
+		if meta, err := metadata.LoadTolerant(folder); err == nil && meta.DeletedAt != nil {
+			deletedAt, ok = *meta.DeletedAt, true
+		} else if fi, ferr := os.Stat(folder); ferr == nil {
+			deletedAt, ok = fi.ModTime().UTC(), true
 		}
-		if meta.DeletedAt == nil {
-			continue
-		}
-		if meta.DeletedAt.After(cutoff) {
+		if !ok || deletedAt.After(cutoff) {
 			continue
 		}
 		if _, err := library.PurgeDeleted(j.Library.Root, id); err != nil {

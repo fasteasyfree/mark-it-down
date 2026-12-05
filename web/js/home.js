@@ -359,29 +359,40 @@
     }
   }
 
+  // Monotonic request id: rapid filter typing fires overlapping loads; only
+  // the newest one may render, so stale responses are dropped.
+  let loadSeq = 0;
+
   async function load() {
+    const seq = ++loadSeq;
     // unfiltered list: drives the tag cloud and the prune — for the deleted
     // view it covers the deleted set only; the recent section always uses
     // the regular library and is not affected by the toggle.
     let allDocs = cachedAllDocs || [];
     try {
       const res = await Api.listDocuments(showDeleted ? { deleted: true } : {});
+      if (seq !== loadSeq) return; // superseded by a newer load
       allDocs = res.documents || [];
       cachedAllDocs = allDocs;
     } catch (err) {
+      if (seq !== loadSeq) return;
       showBanner('Failed to load documents: ' + err.message);
       // still try the filtered list so the page isn't blank
       allDocs = cachedAllDocs || [];
     }
 
-    renderRecent(showDeleted ? await fetchRegularDocs() : allDocs);
+    const regular = showDeleted ? await fetchRegularDocs() : allDocs;
+    if (seq !== loadSeq) return;
+    renderRecent(regular);
     renderTagCloud(allDocs);
 
     // filtered list (q + selected tag) — paginated
     try {
       const res = await Api.listDocuments(currentFilters());
+      if (seq !== loadSeq) return;
       renderList(res.documents || []);
     } catch (err) {
+      if (seq !== loadSeq) return;
       els.docList.innerHTML = '';
       const li = document.createElement('li');
       li.className = 'empty';

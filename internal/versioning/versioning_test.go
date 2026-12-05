@@ -83,6 +83,43 @@ func TestSnapshotsSorted(t *testing.T) {
 	}
 }
 
+// Disambiguated same-second snapshots must sort numerically: "-10" after
+// "-2", not before it (string sort would invert these).
+func TestSnapshotsNumericDisambiguationSort(t *testing.T) {
+	dir := tempHistory(t)
+	for _, ts := range []string{"20260105-110000-10", "20260105-110000-2", "20260105-110000"} {
+		os.WriteFile(filepath.Join(dir, ts+".md"), []byte("x"), 0o644)
+	}
+	snaps, err := Snapshots(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"20260105-110000", "20260105-110000-2", "20260105-110000-10"}
+	if len(snaps) != len(want) {
+		t.Fatalf("got %v, want %v", snaps, want)
+	}
+	for i := range want {
+		if snaps[i] != want[i] {
+			t.Fatalf("got %v, want %v", snaps, want)
+		}
+	}
+}
+
+// Prune must return the list of removed timestamps, oldest first.
+func TestPruneReturnsRemovedList(t *testing.T) {
+	dir := tempHistory(t)
+	for _, ts := range []string{"20260101-100000", "20260102-100000", "20260103-100000"} {
+		os.WriteFile(filepath.Join(dir, ts+".md"), []byte("x"), 0o644)
+	}
+	removed, err := Prune(dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(removed) != 2 || removed[0] != "20260101-100000" || removed[1] != "20260102-100000" {
+		t.Fatalf("removed = %v", removed)
+	}
+}
+
 func TestPrune(t *testing.T) {
 	dir := tempHistory(t)
 	for _, ts := range []string{"20260101-100000", "20260102-100000", "20260103-100000", "20260104-100000"} {
@@ -174,5 +211,17 @@ func TestAppendPrunedLog(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "old comment") {
 		t.Fatalf("log missing comment: %s", data)
+	}
+}
+
+// Timestamps derived from URLs must never escape the history directory.
+func TestReadSnapshotRejectsTraversal(t *testing.T) {
+	dir := tempHistory(t)
+	os.WriteFile(filepath.Join(dir, "20260101-100000.md"), []byte("x"), 0o644)
+	if _, err := ReadSnapshot(dir, "../../secret"); err == nil {
+		t.Fatal("expected error for traversal ts")
+	}
+	if _, err := ReadRecord(dir, "..%2f..%2fetc"); err == nil {
+		t.Fatal("expected error for traversal ts")
 	}
 }

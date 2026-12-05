@@ -1,8 +1,11 @@
 package metadata
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -152,5 +155,42 @@ func TestLoadHalfBlankedLock(t *testing.T) {
 	}
 	if m.LockedBy != "" {
 		t.Fatalf("expected half-blanked lock treated as unlocked, got %+v", m)
+	}
+}
+
+// Concurrent saves must never corrupt meta.json: each write goes through a
+// unique temp file and an atomic rename.
+func TestConcurrentSave(t *testing.T) {
+	dir := t.TempDir()
+	var wg sync.WaitGroup
+	errs := make(chan error, 20)
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			m := New("doc-a", "T", "u")
+			if err := m.Save(dir); err != nil {
+				errs <- fmt.Errorf("save %d: %w", i, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	m, err := LoadTolerant(dir)
+	if err != nil {
+		t.Fatalf("final meta unreadable: %v", err)
+	}
+	if m.Slug != "doc-a" {
+		t.Fatalf("final meta slug = %q", m.Slug)
+	}
+	// no temp litter left behind
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".meta.json.") {
+			t.Fatalf("temp file left behind: %s", e.Name())
+		}
 	}
 }

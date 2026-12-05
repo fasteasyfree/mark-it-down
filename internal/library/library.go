@@ -155,11 +155,15 @@ func (l *Library) List() ([]string, error) {
 }
 
 func looksLikeShard(name string) bool {
-	if len(name) != 2 {
+	// Two runes — not bytes — so multibyte shards (CJK IDs) qualify. The
+	// character set is unrestricted (shards come from ShardFor), but
+	// traversal/hidden names are excluded.
+	r := []rune(name)
+	if len(r) != 2 {
 		return false
 	}
-	for _, c := range name {
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
+	for _, c := range r {
+		if c == '.' || c == '/' || c == '\\' {
 			return false
 		}
 	}
@@ -214,4 +218,3 @@ func (l *Library) ImagesDir(id string) (string, error) {
 func DeleteDocumentFolder(folder string) error {
 	return os.RemoveAll(folder)
 }
-

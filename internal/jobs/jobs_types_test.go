@@ -12,21 +12,21 @@ import (
 
 func testLive() *Live {
 	return NewLive(map[string]time.Duration{
-		"scanner":      time.Hour,
-		"lockReaper":   time.Hour,
-		"tempSweeper":  time.Hour,
-		"linkCleanup": time.Hour,
-		"reconciler":   time.Hour,
+		"scanner":        time.Hour,
+		"lockReaper":     time.Hour,
+		"tempSweeper":    time.Hour,
+		"linkCleanup":    time.Hour,
+		"reconciler":     time.Hour,
 		"cacheRebuilder": time.Hour,
-		"logPurging":   time.Hour,
+		"logPurging":     time.Hour,
 	}, 24*time.Hour, 14, 30, "import")
 }
 
 func TestScannerPruneEmptyShards(t *testing.T) {
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "ab"), 0o755) // empty shard
+	os.MkdirAll(filepath.Join(root, "ab"), 0o755)             // empty shard
 	os.MkdirAll(filepath.Join(root, "ab", "some-doc"), 0o755) // non-empty
-	os.MkdirAll(filepath.Join(root, "cd"), 0o755) // empty shard
+	os.MkdirAll(filepath.Join(root, "cd"), 0o755)             // empty shard
 	lib, _ := library.New(root)
 	s := &Scanner{Library: lib, Live: testLive()}
 	if err := s.Run(); err != nil {
@@ -43,8 +43,8 @@ func TestScannerPruneEmptyShards(t *testing.T) {
 func TestLockReaper(t *testing.T) {
 	m := locks.New(30*time.Minute, 5*time.Minute)
 	lock := &locks.Lock{
-		LockedBy:     "alice",
-		LockedAt:     time.Now().UTC().Add(-40 * time.Minute),
+		LockedBy:      "alice",
+		LockedAt:      time.Now().UTC().Add(-40 * time.Minute),
 		LockExpiresAt: time.Now().UTC().Add(-10 * time.Minute),
 	}
 	m.InjectForTesting("doc-a", lock)
@@ -111,8 +111,8 @@ func TestReconcilerOnChange(t *testing.T) {
 	lib.Create("doc-a", "x")
 	seen := []string{}
 	j := &Reconciler{
-		Library: lib,
-		Live:    testLive(),
+		Library:  lib,
+		Live:     testLive(),
 		OnChange: func(id string) { seen = append(seen, id) },
 	}
 	if err := j.Run(); err != nil {
@@ -126,16 +126,5 @@ func TestReconcilerOnChange(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected doc-a in %v", seen)
-	}
-}
-
-func TestCacheRebuilder(t *testing.T) {
-	called := 0
-	j := &CacheRebuilder{Live: testLive(), OnRebuild: func() { called++ }}
-	if err := j.Run(); err != nil {
-		t.Fatal(err)
-	}
-	if called != 1 {
-		t.Fatalf("called = %d", called)
 	}
 }

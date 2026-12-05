@@ -11,8 +11,8 @@ import (
 // Lock describes the current lock state of a document. It is stored in
 // meta.json alongside the document (spec §2.5).
 type Lock struct {
-	LockedBy     string    `json:"lockedBy"`
-	LockedAt     time.Time `json:"lockedAt"`
+	LockedBy      string    `json:"lockedBy"`
+	LockedAt      time.Time `json:"lockedAt"`
 	LockExpiresAt time.Time `json:"lockExpiresAt"`
 }
 
@@ -64,8 +64,8 @@ func (m *Manager) Acquire(docID, user string) (*Lock, error) {
 	}
 	now := time.Now().UTC()
 	lock := &Lock{
-		LockedBy:     user,
-		LockedAt:     now,
+		LockedBy:      user,
+		LockedAt:      now,
 		LockExpiresAt: now.Add(m.ttl),
 	}
 	m.inMemory[docID] = lock

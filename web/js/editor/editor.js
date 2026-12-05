@@ -105,17 +105,9 @@ const Editor = (() => {
       return;
     }
     try {
-      const form = new FormData();
-      form.append('image', file, file.name);
-      form.append('description', desc);
-      const res = await fetch(`/api/documents/${encodeURIComponent(currentDocId)}/images`, {
-        method: 'POST',
-        body: form,
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.error || `Upload failed (HTTP ${res.status})`);
-      }
+      // Route through Api.uploadImage so the request carries the X-Dev-User
+      // identity header (a raw fetch here would be rejected as anonymous).
+      const data = await Api.uploadImage(currentDocId, file, desc);
       const imageId = data.imageId;
       // Use the canonical extension returned by the server (the file is stored
       // with it, e.g. .jpg for JPEGs) — never the original filename's extension.

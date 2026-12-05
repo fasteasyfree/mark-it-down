@@ -29,10 +29,10 @@ func newTemplateServer(t *testing.T) (*httptest.Server, string) {
 		t.Fatal(err)
 	}
 	h := NewHandlers(Deps{
-		Library:        lib,
-		Meta:           metaSvc,
-		Accounts:       []auth.DevAccount{{Username: "admin.cara", Role: "admin"}},
-		TemplatesDir:   tplDirAtomic,
+		Library:         lib,
+		Meta:            metaSvc,
+		Accounts:        []auth.DevAccount{{Username: "admin.cara", Role: "admin"}},
+		TemplatesDir:    tplDirAtomic,
 		DefaultTemplate: defTemplate,
 	})
 	mux := http.NewServeMux()
@@ -120,7 +120,6 @@ func TestCreateDocumentBadTemplate(t *testing.T) {
 		t.Errorf("status = %d", resp.StatusCode)
 	}
 }
-
 
 func TestCreateDocumentStoresDescriptionAndPrefix(t *testing.T) {
 	srv, tplDir := newTemplateServer(t)

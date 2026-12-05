@@ -49,12 +49,17 @@ cd ../deploy && ./markitdown -config conf/config.json
 See `conf/config.example.json` for the full, commented-out reference. The
 main keys:
 
-- `libraryFolder`, `cacheDb`, `webRoot`, `listenAddr` — paths and bind address
-  (relative paths resolve against the application root).
+- `libraryFolder`, `webRoot`, `listenAddr` — paths and bind address
+  (relative paths resolve against the application root). `cacheDb` is
+  deprecated and ignored — the cache subsystem is unwired pending a future
+  performance phase.
 - `authMode` (`dev` | `iis`) — dev mode injects claims from `devTestAccounts`;
   IIS mode maps roles from `expectedGroups`.
 - `jobIntervalsSeconds` — scanner/lock-reaper/temp-sweeper/link-cleanup/
-  reconciler/cache-rebuilder/log-purging/deleted-purge/importer cadences (0 disables).
+  reconciler/log-purging/deleted-purge cadences (0 disables a job).
+- `importScanIntervalSeconds` — importer cadence; **absent** defaults to 60,
+  an explicit `0` disables the importer (toggleable live from the management
+  page), a positive value sets the interval.
 - `templateDirectory` / `defaultTemplate` — where markdown templates are
   stored (default `templates`) and which template is preselected when
   creating a new document (default: Blank).
@@ -157,7 +162,7 @@ main keys:
 - **Scheduled jobs & management** — scanner, lock reaper, temp sweeper,
   link cleanup (also cleans unreferenced supplementary files; both checks
   consider every markdown version, current + historical), reconciler,
-  cache rebuilder, log purging, document importer, deleted-document purge.
+  log purging, document importer, deleted-document purge.
   Every job run is recorded in the `system*.log` file (`scheduled` or
   `manual`). Admin management page — each job row shows the friendly name,
   the details line (interval, last run, runs, duration), the status pill and
@@ -166,17 +171,32 @@ main keys:
   the input, saved live through the config endpoint) below it. The Templates
   section beside it lists the templates as hover-preview thumbnails (click to
   edit in place) with a **+ New Template** button that opens the editor to
-  create a new template file. Sections are separated by a horizontal rule. The separate Configuration form exposes the
+  create a new template file. Editing an existing template also exposes its
+  friendly name, prefix and colour; saving replaces the sidecar metadata
+  (clearing a field removes it). Sections are separated by a horizontal rule. The separate Configuration form exposes the
   live-applicable keys — including
   `maxVersionsPerDocument`, `systemTagsFile`, `mandatoryTags`,
   `templateDirectory`, `defaultTemplate` (as a drop-down of the templates in
-  the active templates folder), `rayomdPath`, `maxSupplementaryMiB` and
-  `deletedDocumentsRetentionDays` — while keys that require a restart are
-  deliberately not editable.
+  the active templates folder), `rayomdPath`, `maxSupplementaryMiB`,
+  `deletedDocumentsRetentionDays` and `jobDescriptions` — while keys that
+  require a restart are deliberately not editable.
 - **Locking** — multi-user checkout with TTL, confirm-timeout, persisted
   across restart (startup reconciliation), admin force-unlock.
 - **Dev-mode user switcher** — header `<select>` over configured dev accounts
   with role chip; injected via `X-Dev-User`, dev mode only.
+
+## API authorisation
+
+Every `/api/*` endpoint requires an authenticated identity (dev-mode
+`X-Dev-User` header or IIS claims) except `/api/health` and
+`/api/auth/accounts`; unauthenticated API calls get **401**. Role gates:
+
+- **viewer** — read-only (list/get/search/history/downloads).
+- **editor** — create, edit, commit, temp scratch, uploads, restore a
+  version, delete to trash. Content mutations additionally require the
+  editor to hold the document checkout (otherwise 409).
+- **admin** — everything above plus restore from trash, permanent delete,
+  force-unlock, and the whole `/api/management/*` surface.
 
 ## Tests
 

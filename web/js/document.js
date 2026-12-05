@@ -957,10 +957,14 @@
 
   async function saveScratch() {
     if (!state.currentId || !state.isEditing) return;
+    const contentSent = state.body;
     try {
-      await Api.putTemp(state.currentId, state.body, currentUserName());
-      state.dirty = false;
-      state.savedBody = state.body;
+      await Api.putTemp(state.currentId, contentSent);
+      // Only clear dirty if the user hasn't typed while we were saving.
+      if (state.body === contentSent) {
+        state.dirty = false;
+        state.savedBody = contentSent;
+      }
       if (releaseArmed && els.releaseWarning && !els.releaseWarning.hidden) {
         els.releaseWarning.textContent = 'Releasing the checkout will lose any unsaved changes. Click Confirm release after the 3-second countdown to release.';
       }

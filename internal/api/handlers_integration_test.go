@@ -6,20 +6,23 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/mark-it-down/mark-it-down/internal/auth"
 )
 
 func TestUpdateDocumentCommit(t *testing.T) {
 	srv, _, _ := newTestServer(t)
 	// create
-	resp, _ := http.Post(srv.URL+"/api/documents", "application/json",
-		strings.NewReader(`{"id":"commit-doc","title":"C","content":"# v1","status":"draft"}`))
-	resp.Body.Close()
+	if code, _ := postAs(t, srv.URL+"/api/documents", `{"id":"commit-doc","title":"C","content":"# v1","status":"draft"}`, "editor.alice"); code != http.StatusCreated {
+		t.Fatalf("create: %d", code)
+	}
 	id := "commit-doc"
 
 	// commit via PUT
 	req, _ := http.NewRequest(http.MethodPut, srv.URL+"/api/documents/"+id,
 		strings.NewReader(`{"content":"# v2","comment":"update","status":"published"}`))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.DevUserHeader, "editor.alice")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +35,7 @@ func TestUpdateDocumentCommit(t *testing.T) {
 	}
 
 	// get body reflects new content
-	resp2, _ := http.Get(srv.URL + "/api/documents/" + id)
+	resp2, _ := getDefault(t, srv.URL+"/api/documents/"+id)
 	var got map[string]any
 	json.NewDecoder(resp2.Body).Decode(&got)
 	resp2.Body.Close()
@@ -41,7 +44,7 @@ func TestUpdateDocumentCommit(t *testing.T) {
 	}
 
 	// history has one version
-	resp3, _ := http.Get(srv.URL + "/api/documents/" + id + "/history")
+	resp3, _ := getDefault(t, srv.URL+"/api/documents/"+id+"/history")
 	var hist map[string]any
 	json.NewDecoder(resp3.Body).Decode(&hist)
 	resp3.Body.Close()
@@ -54,12 +57,13 @@ func TestUpdateDocumentCommit(t *testing.T) {
 func TestRestoreEndpoint(t *testing.T) {
 	srv, _, _ := newTestServer(t)
 	// create + commit once
-	resp, _ := http.Post(srv.URL+"/api/documents", "application/json",
-		strings.NewReader(`{"id":"restore-doc","title":"R","content":"# v1","status":"draft"}`))
-	resp.Body.Close()
+	if code, _ := postAs(t, srv.URL+"/api/documents", `{"id":"restore-doc","title":"R","content":"# v1","status":"draft"}`, "editor.alice"); code != http.StatusCreated {
+		t.Fatalf("create: %d", code)
+	}
 	req, _ := http.NewRequest(http.MethodPut, srv.URL+"/api/documents/restore-doc",
 		strings.NewReader(`{"content":"# v2","comment":"commit"}`))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.DevUserHeader, "editor.alice")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -76,6 +80,7 @@ func TestRestoreEndpoint(t *testing.T) {
 	req2, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/documents/restore-doc/history/"+ts+"/restore",
 		strings.NewReader(`{"comment":"restore"}`))
 	req2.Header.Set("Content-Type", "application/json")
+	req2.Header.Set(auth.DevUserHeader, "editor.alice")
 	resp, err = http.DefaultClient.Do(req2)
 	if err != nil {
 		t.Fatal(err)
@@ -86,15 +91,13 @@ func TestRestoreEndpoint(t *testing.T) {
 	}
 }
 
-func TestAdminEndpoints(t *testing.T) {
+func TestAdminStubsRemoved(t *testing.T) {
 	srv, _, _ := newTestServer(t)
-	resp, _ := http.Get(srv.URL + "/api/admin/locks")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("locks: %d", resp.StatusCode)
+	if code, _ := getAs(t, srv.URL+"/api/admin/locks", "admin.cara"); code != http.StatusNotFound {
+		t.Fatalf("locks stub: %d, want 404", code)
 	}
-	resp2, _ := http.Get(srv.URL + "/api/admin/jobs")
-	if resp2.StatusCode != http.StatusOK {
-		t.Fatalf("jobs: %d", resp2.StatusCode)
+	if code, _ := getAs(t, srv.URL+"/api/admin/jobs", "admin.cara"); code != http.StatusNotFound {
+		t.Fatalf("jobs stub: %d, want 404", code)
 	}
 }
 

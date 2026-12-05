@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func setup(t *testing.T) string {
@@ -290,5 +291,17 @@ func TestDeleteRemovesTemplateAndSidecar(t *testing.T) {
 	// traversal is refused
 	if err := Delete(dir, "../evil.md"); err == nil {
 		t.Fatal("expected error for traversal")
+	}
+}
+
+// Truncation must happen on rune boundaries (CJK), producing valid UTF-8.
+func TestSnippetForMultibyte(t *testing.T) {
+	long := strings.Repeat("日", 300)
+	got := snippetFor("intro\n\n" + long)
+	if !utf8.ValidString(got) {
+		t.Fatalf("snippet not valid UTF-8: %q", got)
+	}
+	if !strings.HasSuffix(got, "…") {
+		t.Fatalf("expected ellipsis suffix, got %q", got)
 	}
 }

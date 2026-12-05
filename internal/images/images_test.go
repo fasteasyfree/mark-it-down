@@ -65,6 +65,17 @@ func TestUploadRejectsBadMime(t *testing.T) {
 	}
 }
 
+// Oversize uploads must be rejected explicitly, never silently truncated.
+func TestUploadRejectsOversize(t *testing.T) {
+	dir := t.TempDir()
+	big := make([]byte, MaxUploadBytes+1024)
+	copy(big, pngBytes(t)) // keep a valid header for readability
+	_, _, err := Upload(dir, bytes.NewReader(big), "big.png", "too large", "u")
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("expected oversize error, got %v", err)
+	}
+}
+
 func TestImageRefs(t *testing.T) {
 	body := "hello ![alt](images/img-1.png) and ![other](images/img-2.png)\no mention"
 	refs := ImageRefs(body)

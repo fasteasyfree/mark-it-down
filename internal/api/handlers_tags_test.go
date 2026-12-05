@@ -25,10 +25,10 @@ func newTagsServer(t *testing.T, mandatory []string) (*httptest.Server, *library
 	}
 	metaSvc := &MetaService{PreApprovedTags: []string{}, TagsPolicy: "open"}
 	h := NewHandlers(Deps{
-		Library: lib,
-		Meta:    metaSvc,
+		Library:  lib,
+		Meta:     metaSvc,
 		Accounts: []auth.DevAccount{{Username: "admin.cara", Role: "admin"}},
-		Tags:    reg,
+		Tags:     reg,
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/api/", auth.DevMiddleware([]auth.DevAccount{

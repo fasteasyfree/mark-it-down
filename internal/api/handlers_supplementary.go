@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/mark-it-down/mark-it-down/internal/auth"
 	"github.com/mark-it-down/mark-it-down/internal/library"
 	"github.com/mark-it-down/mark-it-down/internal/supplementary"
 )
@@ -26,6 +27,9 @@ func (h *Handlers) handleSupplementary(w http.ResponseWriter, r *http.Request, i
 	supDir := filepath.Join(folder, "supplementary")
 	switch r.Method {
 	case http.MethodPost:
+		if _, ok := h.requireActor(w, r, auth.RoleEditor); !ok {
+			return
+		}
 		maxBytes := int64(supplementary.DefaultMaxBytes)
 		if h.Deps.MaxSupplementaryBytes != nil {
 			if v := h.Deps.MaxSupplementaryBytes.Load(); v > 0 {
@@ -51,8 +55,8 @@ func (h *Handlers) handleSupplementary(w http.ResponseWriter, r *http.Request, i
 		}
 		h.logAction(r, "supplementary file uploaded: %s (%s)", id, name)
 		writeJSON(w, http.StatusCreated, map[string]any{
-			"name":      name,
-			"sizeBytes": size,
+			"name":         name,
+			"sizeBytes":    size,
 			"originalName": header.Filename,
 		})
 	case http.MethodGet:
@@ -107,4 +111,3 @@ func listSupplementaryFiles(folder string) []string {
 	}
 	return out
 }
-

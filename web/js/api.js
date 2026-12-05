@@ -30,7 +30,7 @@ const Api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return this.request(`/api/documents${suffix}`, { json: true });
   },
-  getDocument(id) { return this.request(`/api/documents/${id}`, { json: true }); },
+  getDocument(id) { return this.request(`/api/documents/${encodeURIComponent(id)}`, { json: true }); },
   createDocument(payload) {
     return this.request('/api/documents', {
       method: 'POST', json: true, body: JSON.stringify(payload),
@@ -53,7 +53,7 @@ const Api = {
     const blob = await res.blob();
     const cd = res.headers.get('Content-Disposition') || '';
     const m = cd.match(/filename="?([^";]+)"?/);
-    return { blob, filename: m ? m[1] : `temp-${id}.md` };
+    return { blob, filename: m ? m[1] : `temp-${encodeURIComponent(id)}.md` };
   },
 
   // List available markdown templates + the configured default.
@@ -97,66 +97,67 @@ const Api = {
     return { blob, filename };
   },
   updateDocument(id, payload) {
-    return this.request(`/api/documents/${id}`, {
+    return this.request(`/api/documents/${encodeURIComponent(id)}`, {
       method: 'PUT', json: true, body: JSON.stringify(payload),
     });
   },
   // Metadata-only edits (title/tags) — no version snapshot, no comment required
   updateMeta(id, payload) {
-    return this.request(`/api/documents/${id}`, {
+    return this.request(`/api/documents/${encodeURIComponent(id)}`, {
       method: 'PATCH', json: true, body: JSON.stringify(payload),
     });
   },
   deleteDocument(id) {
-    return this.request(`/api/documents/${id}`, { method: 'DELETE', json: true });
+    return this.request(`/api/documents/${encodeURIComponent(id)}`, { method: 'DELETE', json: true });
   },
   restoreDocument(id) {
-    return this.request(`/api/documents/${id}/restore`, { method: 'POST', json: true });
+    return this.request(`/api/documents/${encodeURIComponent(id)}/restore`, { method: 'POST', json: true });
   },
   permanentDeleteDocument(id) {
-    return this.request(`/api/documents/${id}/permanent`, { method: 'DELETE', json: true });
+    return this.request(`/api/documents/${encodeURIComponent(id)}/permanent`, { method: 'DELETE', json: true });
   },
 
-  // Scratch files (spec §5.2)
-  putTemp(id, content, user) {
-    return this.request(`/api/documents/${id}/temp`, {
-      method: 'PUT', json: true, body: JSON.stringify({ content, user: user || (window.UserSwitcher ? window.UserSwitcher.currentUser() : null) || 'api' }),
+  // Scratch files (spec §5.2). Attribution is server-side from the
+  // X-Dev-User identity header — never client-supplied.
+  putTemp(id, content) {
+    return this.request(`/api/documents/${encodeURIComponent(id)}/temp`, {
+      method: 'PUT', json: true, body: JSON.stringify({ content }),
     });
   },
   getTemp(id) {
-    return this.request(`/api/documents/${id}/temp`, { json: true });
+    return this.request(`/api/documents/${encodeURIComponent(id)}/temp`, { json: true });
   },
   purgeTemp(id) {
-    return this.request(`/api/documents/${id}/temp`, { method: 'DELETE', json: true });
+    return this.request(`/api/documents/${encodeURIComponent(id)}/temp`, { method: 'DELETE', json: true });
   },
 
   // History (spec §2.4)
   history(id) {
-    return this.request(`/api/documents/${id}/history`, { json: true });
+    return this.request(`/api/documents/${encodeURIComponent(id)}/history`, { json: true });
   },
   getVersion(id, ts) {
-    return this.request(`/api/documents/${id}/history/${encodeURIComponent(ts)}`, { json: true });
+    return this.request(`/api/documents/${encodeURIComponent(id)}/history/${encodeURIComponent(ts)}`, { json: true });
   },
   restoreVersion(id, ts, comment) {
-    return this.request(`/api/documents/${id}/history/${ts}/restore`, {
+    return this.request(`/api/documents/${encodeURIComponent(id)}/history/${encodeURIComponent(ts)}/restore`, {
       method: 'POST', json: true, body: JSON.stringify({ comment }),
     });
   },
 
   forceUnlock(id) {
-    return this.request(`/api/documents/${id}/lock/force_unlock`, {
+    return this.request(`/api/documents/${encodeURIComponent(id)}/lock/force_unlock`, {
       method: 'POST', json: true, body: '{}',
     });
   },
 
   // Locking (spec §2.5)
   acquireLock(id) {
-    return this.request(`/api/documents/${id}/lock`, {
+    return this.request(`/api/documents/${encodeURIComponent(id)}/lock`, {
       method: 'POST', json: true, body: '{}',
     });
   },
   releaseLock(id) {
-    return this.request(`/api/documents/${id}/lock/unlock`, {
+    return this.request(`/api/documents/${encodeURIComponent(id)}/lock/unlock`, {
       method: 'POST', json: true, body: '{}',
     });
   },
@@ -168,7 +169,7 @@ const Api = {
 
   // Renew the lock expiry (user still needs to edit)
   confirmLock(id) {
-    return this.request(`/api/documents/${id}/lock/confirm`, {
+    return this.request(`/api/documents/${encodeURIComponent(id)}/lock/confirm`, {
       method: 'POST', json: true, body: '{}',
     });
   },
@@ -197,7 +198,7 @@ const Api = {
     const form = new FormData();
     form.append('image', file, file.name);
     form.append('description', description);
-    return this.request(`/api/documents/${id}/images`, {
+    return this.request(`/api/documents/${encodeURIComponent(id)}/images`, {
       method: 'POST', body: form, // no Content-Type — browser sets boundary
     });
   },
@@ -213,8 +214,16 @@ Api.management = {
   },
   listTemplates() { return Api.request('/api/management/templates', { json: true }); },
   getTemplate(name) { return Api.request(`/api/management/templates/${encodeURIComponent(name)}`, { json: true }); },
-  saveTemplate(name, content) {
-    return Api.request(`/api/management/templates/${encodeURIComponent(name)}`, { method: 'PUT', json: true, body: JSON.stringify({ content }) });
+  saveTemplate(name, content, meta) {
+    // The PUT replaces the whole sidecar: always send the three fields
+    // (empty strings clear them).
+    const body = { content: content, displayName: '', prefix: '', color: '' };
+    if (meta) {
+      if (meta.displayName != null) body.displayName = meta.displayName;
+      if (meta.prefix != null) body.prefix = meta.prefix;
+      if (meta.color != null) body.color = meta.color;
+    }
+    return Api.request(`/api/management/templates/${encodeURIComponent(name)}`, { method: 'PUT', json: true, body: JSON.stringify(body) });
   },
   createTemplate(content, meta) {
     const body = { content };

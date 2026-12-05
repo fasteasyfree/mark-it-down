@@ -5,6 +5,7 @@ package export
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/sym01/htmlsanitizer"
 	"github.com/yuin/goldmark"
@@ -282,6 +284,10 @@ func HTML(doc Document) ([]byte, string, string, error) {
 // executable path is resolved by the caller (typically config.Resolve).
 // Images referenced relatively from the document folder (images/...) work
 // because the temporary Markdown file is written inside the document folder.
+// pdfTimeout bounds a single rayomd invocation. A package var (not config)
+// so tests can shorten it without a new editable key.
+var pdfTimeout = 60 * time.Second
+
 func PDF(doc Document, rayomdPath string) ([]byte, string, string, error) {
 	name := baseName(doc)
 	if strings.TrimSpace(rayomdPath) == "" {
@@ -309,8 +315,13 @@ func PDF(doc Document, rayomdPath string) ([]byte, string, string, error) {
 	}
 	defer os.RemoveAll(outDir)
 	outPdf := filepath.Join(outDir, name+".pdf")
-	cmd := exec.Command(rayomdPath, "--export", tmpMdPath, outPdf)
+	ctx, cancel := context.WithTimeout(context.Background(), pdfTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, rayomdPath, "--export", tmpMdPath, outPdf)
 	if out, err := cmd.CombinedOutput(); err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return nil, "", "", fmt.Errorf("rayomd timed out after %s", pdfTimeout)
+		}
 		return nil, "", "", fmt.Errorf("rayomd failed: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	data, err := os.ReadFile(outPdf)

@@ -79,7 +79,8 @@ func TestDeletedPurgeKeepsMissingMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Trash a doc whose meta.json is missing — must never be purged.
+	// Trash a doc whose meta.json is missing — the folder mtime is fresh,
+	// so the retention fallback must keep it.
 	id, err := lib.Create("no-meta-doc", "# Doc\n")
 	if err != nil {
 		t.Fatal(err)
@@ -99,5 +100,51 @@ func TestDeletedPurgeKeepsMissingMetadata(t *testing.T) {
 	}
 	if len(ids) != 1 {
 		t.Fatalf("ListDeleted = %v, want the doc kept", ids)
+	}
+}
+
+// When meta.json is unreadable, the purge job falls back to the trash
+// folder's mtime as the deletion time.
+func TestDeletedPurgeUsesFolderMtimeFallback(t *testing.T) {
+	root := t.TempDir()
+	lib, err := library.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := lib.Create("stale-meta-doc", "# Doc\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder, err := library.ResolveExisting(root, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Corrupt the sidecar so deletedAt cannot be read.
+	if err := os.WriteFile(filepath.Join(folder, "meta.json"), []byte("not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := library.MoveToTrash(root, id); err != nil {
+		t.Fatal(err)
+	}
+	trashFolder, err := library.ResolveTrashExisting(root, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-40 * 24 * time.Hour)
+	if err := os.Chtimes(trashFolder, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	live := NewLive(map[string]time.Duration{"deletedPurge": time.Hour}, time.Hour, 14, 30, "")
+	j := &DeletedPurge{Library: lib, Live: live}
+	if err := j.Run(); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := library.ListDeleted(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 0 {
+		t.Fatalf("ListDeleted = %v, want the doc purged via mtime fallback", ids)
 	}
 }

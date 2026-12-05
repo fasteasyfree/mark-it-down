@@ -87,3 +87,26 @@ func TestOriginCheck(t *testing.T) {
 		t.Fatalf("code = %d", rec.Code)
 	}
 }
+
+// Every response (static and API) carries baseline security headers.
+func TestSecurityHeaders(t *testing.T) {
+	web := t.TempDir()
+	os.WriteFile(filepath.Join(web, "index.html"), []byte("<html>hi</html>"), 0o644)
+	s := New(web, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
+	}))
+	for _, path := range []string{"/", "/api/anything"} {
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		h := rec.Header()
+		if h.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s: X-Content-Type-Options = %q", path, h.Get("X-Content-Type-Options"))
+		}
+		if h.Get("X-Frame-Options") != "DENY" {
+			t.Errorf("%s: X-Frame-Options = %q", path, h.Get("X-Frame-Options"))
+		}
+		if h.Get("Content-Security-Policy") == "" {
+			t.Errorf("%s: missing CSP", path)
+		}
+	}
+}

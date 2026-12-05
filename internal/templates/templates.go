@@ -83,8 +83,8 @@ func snippetFor(content string) string {
 	text = snippetSpace.ReplaceAllString(text, " ")
 	text = strings.TrimSpace(text)
 	const max = 160
-	if len(text) > max {
-		text = strings.TrimSpace(text[:max]) + "…"
+	if r := []rune(text); len(r) > max {
+		text = strings.TrimSpace(string(r[:max])) + "…"
 	}
 	return text
 }

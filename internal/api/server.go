@@ -37,7 +37,13 @@ func (s *Server) Handler() http.Handler {
 	return s.withMiddleware(mux)
 }
 
-// withMiddleware wraps the mux with common error handling.
+// securityCSP is a minimal content-security policy. 'unsafe-inline' is
+// allowed for styles only (the theme system writes inline style attributes);
+// scripts and other resources stay same-origin.
+const securityCSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'"
+
+// withMiddleware wraps the mux with origin checks and baseline security
+// headers on every response.
 func (s *Server) withMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
@@ -45,6 +51,10 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 			http.Error(w, "forbidden origin", http.StatusForbidden)
 			return
 		}
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", securityCSP)
 		next.ServeHTTP(w, r)
 	})
 }
