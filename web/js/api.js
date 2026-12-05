@@ -57,17 +57,13 @@ const Api = {
   },
 
   // List available markdown templates + the configured default.
-  async listTemplates() {
-    const res = await fetch('/api/templates');
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
+  listTemplates() {
+    return this.request('/api/templates', { json: true });
   },
 
   // Export options: which download formats are available.
-  async exportOptions() {
-    const res = await fetch('/api/export/options');
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
+  exportOptions() {
+    return this.request('/api/export/options', { json: true });
   },
 
   // Download a document in the requested format. Returns a Promise that
@@ -175,10 +171,8 @@ const Api = {
   },
 
   // Tag suggestions + mandatory tags (system tags live in tags.txt)
-  async listTags() {
-    const res = await fetch('/api/tags');
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
+  listTags() {
+    return this.request('/api/tags', { json: true });
   },
 
   // Supplementary files (files stored in <doc>/supplementary/)

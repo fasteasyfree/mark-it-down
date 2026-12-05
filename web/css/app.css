@@ -1270,6 +1270,17 @@ body.sidebar-open .sidebar-scrim { display: block; }
 
 /* template card wrapper + delete button (management page) */
 .mgmt-template-wrap { position: relative; }
+/* Buttons don't stretch to fill their grid cell (they shrink-wrap to their
+ * content), so wider-named cards grew over their neighbours. Pin the card
+ * to the cell width and clip the second text line so long file names
+ * truncate instead of spilling over the next card. */
+.mgmt-template-card { width: 100%; }
+.mgmt-template-card .recent-meta { min-width: 0; overflow: hidden; }
+.mgmt-template-card .recent-date {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .tpl-delete-btn {
   position: absolute;
   top: 6px;

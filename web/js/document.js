@@ -1949,11 +1949,13 @@
     if (!state.currentId || !state.isEditing) return;
     if (!state.dirty && state.body === state.savedBody) return;
     try {
-      const me = window.UserSwitcher && window.UserSwitcher.currentUser ? window.UserSwitcher.currentUser() : 'api';
+      // Identity header is required (the API rejects headerless mutations);
+      // attribution is derived server-side from the claims.
+      const me = window.UserSwitcher && window.UserSwitcher.currentUser ? window.UserSwitcher.currentUser() : '';
       fetch(`/api/documents/${encodeURIComponent(state.currentId)}/temp`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: state.body, user: me || 'api' }),
+        headers: { 'Content-Type': 'application/json', 'X-Dev-User': me || '' },
+        body: JSON.stringify({ content: state.body }),
         keepalive: true,
       });
     } catch (_) {}
